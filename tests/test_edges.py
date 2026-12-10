@@ -126,6 +126,96 @@ class TestLightShare:
         assert abs(by_alpha - truth).max() > 0.1          # the pale line round a roof
 
 
+SKY = (0.45, 0.6, 0.9)
+LEAF = (0.9, 0.6, 0.15)
+
+
+def _canopy():
+    """A blue sky over an orange tree (rows 40 on) with a hole of sky in it,
+    the sky seen down its left side to row 120, a blue coat under the tree and
+    a sky-coloured trunk below the sky's lowest row; and the split, the hole
+    taken for tree."""
+    rgb = np.empty((200, 160, 3), np.float32)
+    rgb[:] = LEAF
+    rgb[:40] = SKY
+    rgb[:120, :20] = SKY                 # the sky beside the tree
+    rgb[70:90, 70:90] = SKY              # the hole
+    rgb[170:190, 20:40] = SKY            # the coat
+    rgb[140:200, 100:110] = SKY          # the trunk
+    chosen = _half(200, 160, 40)
+    chosen[:120, :20] = 1.0
+    t = edges.trimap(chosen, 3)
+    plants = np.zeros((200, 160), np.float32)
+    plants[40:200, 20:] = 1.0
+    plants[160:200, :60] = 0.0           # the coat's wearer is not a plant
+    return rgb, t, plants
+
+
+class TestHoles:
+    def test_sky_seen_through_the_leaves_is_found(self):
+        rgb, t, plants = _canopy()
+        out = edges.holes(rgb, t, 3, plants)
+        assert t[80, 80] == 0.0 and out[80, 80] == 1.0          # the hole's middle is sky
+        assert out[69, 80] == 0.5 and out[90, 80] == 0.5        # its rim is unsure
+        assert out[120, 40] == 0.0                              # the leaves stay land
+
+    def test_nothing_outside_the_plants_or_below_the_sky_is_taken(self):
+        rgb, t, plants = _canopy()
+        assert edges.holes(rgb, t, 3, plants)[180, 30] == 0.0  # the coat
+        assert edges.holes(rgb, t, 3, plants)[170, 105] == 0.0  # the trunk, below the sky
+        plants[60:100, 60:100] = 0.0                            # a pale wall, not a tree
+        assert edges.holes(rgb, t, 3, plants)[80, 80] == 0.0
+        assert edges.holes(rgb, t, 3, None) is t
+
+
+class TestRecomposed:
+    def _scene(self):
+        """Leaf left, sky right, a column of pixels half each between."""
+        h, w = 40, 60
+        shown = np.empty((h, w, 3), np.float32)
+        shown[:, :30] = LEAF
+        shown[:, 31:] = SKY
+        shown[:, 30] = 0.5 * np.array(LEAF) + 0.5 * np.array(SKY)
+        matte = np.zeros((h, w), np.float32)
+        matte[:, 31:] = 1.0
+        matte[:, 30] = 0.5
+        return shown, matte
+
+    def test_an_edge_pixel_is_its_two_sides_finished_apart(self):
+        shown, matte = self._scene()
+        green = np.array((0.1, 0.4, 0.1), np.float32)
+        enc = shown.copy()
+        enc[:, 31:] = green                                       # the sky turned green
+        enc[:, 30] = (0.6, 0.2, 0.6)                              # its edge turned purple, whole
+        out = edges.recomposed(enc, shown, matte)
+        want = 0.5 * np.array(LEAF) + 0.5 * green
+        assert np.abs(out[20, 30] - want).max() < 0.02
+        assert np.array_equal(out[:, :30], enc[:, :30]) and np.array_equal(out[:, 31:], enc[:, 31:])
+
+    def test_what_is_read_from_the_picture_is_kept(self):
+        shown, matte = self._scene()
+        kept = {}
+        first = edges.recomposed(shown.copy(), shown, matte, kept)
+        assert kept["mix"]
+        again = edges.recomposed(shown.copy(), np.zeros_like(shown), matte, kept)
+        assert np.array_equal(first, again)
+
+    def test_a_mask_that_changes_colour_has_its_edge_recomposed(self, monkeypatch):
+        from adjust import render
+
+        shown, matte = self._scene()
+        frame = LinearFrame(np.full(shown.shape, 0.3, np.float32))
+        monkeypatch.setattr(segment, "whole_matte", lambda frame, kind, person=None, areas=None: matte)
+        seen = []
+        monkeypatch.setattr(edges, "recomposed", lambda enc, shown, m, kept=None: seen.append(kept) or enc)
+        enc = np.zeros_like(shown)
+        render._edges_recomposed(frame, enc, [{"kind": "sky", "exposure": -1.0}])
+        assert not seen                                           # light only: its share is right
+        render._edges_recomposed(frame, enc, [{"kind": "sky", "hue": -80}])
+        render._edges_recomposed(frame, enc, [{"kind": "sky", "hue": -60}])
+        assert len(seen) == 2 and seen[0] is seen[1]              # kept between renders
+
+
 class TestRefine:
     def test_without_its_model_a_selection_is_kept_as_chosen(self, tmp_path, monkeypatch):
         monkeypatch.setattr(edges, "_models_dir", str(tmp_path))

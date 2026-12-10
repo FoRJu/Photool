@@ -82,6 +82,22 @@ OVERLAP = 96
 # A second opinion that leaves more than this much of the frame unsure is not
 # asking the same question (a sky seen in a window, the whole crowd), and is not used.
 MAX_UNSURE = 0.3
+# An edge pixel is made again from the sure pixels of its two sides this near
+# (a share of the longer side), told apart by at least this much colour.
+RECOMPOSE_SIGMA = 0.002
+RECOMPOSE_APART = 0.06
+# Sky seen through leaves (holes): a colour this much likelier sky than land, in
+# a histogram of this many bins a side; and no more holes than this share of the
+# sure sky.
+HOLE_ODDS = 0.9
+HOLE_BINS = 24
+# The sky's lowest row: the lowest with this share of its width sure sky.
+HOLE_ROW = 0.005
+# How far past the plants a hole may reach, as a share of the longer side.
+HOLE_REACH = 0.015
+HOLE_MOST = 0.5
+# ADE20K's classes (adjust.segment) that leaves are seen in: tree, plant, palm.
+PLANTS = (4, 17, 72)
 # SAM 3 reads about 1000 px of a whole frame; a larger picture only costs its making.
 SAM3_SIZE = 1280
 # MODNet reads the people's crop at this size (its longer side, a multiple of 32).
@@ -185,6 +201,72 @@ def trimap(rough: np.ndarray, band: int) -> np.ndarray:
     t[cv2.erode((rough >= 0.5).astype(np.uint8), k) > 0] = 1.0
     t[cv2.erode((rough < 0.5).astype(np.uint8), k) > 0] = 0.0
     return t
+
+
+def _smoothed(counts: np.ndarray) -> np.ndarray:
+    """A 3-D histogram blurred one bin each way, along each axis."""
+    n = counts.shape[0]
+    for axis in range(3):
+        pad = np.pad(counts, [(1, 1) if i == axis else (0, 0) for i in range(3)])
+        counts = (np.take(pad, range(0, n), axis) + 2 * np.take(pad, range(1, n + 1), axis)
+                  + np.take(pad, range(2, n + 2), axis)) / 4
+    return counts
+
+
+def holes(rgb: np.ndarray, t: np.ndarray, band: int, plants: Optional[np.ndarray]) -> np.ndarray:
+    """``t`` (a sky's three-way split) with the sky seen through a tree's leaves:
+    the holes in a canopy the selection's models took for the tree. ``plants``
+    (0..1 at t's size) is where the trees and plants are; only there is looked.
+
+    The photograph's own sky teaches what sky looks like in it: the colours of
+    its sure sky against those of its land (the tree, a roof, a pale wall),
+    counted in CIELAB. A pixel of the plants the split calls land whose colour
+    is far likelier sky than land is a hole: its middle is sure sky, and its
+    rim unsure, for the matting model to decide with the rest. Nothing outside
+    the plants is looked at, nor below the sky's lowest row: a blue car, a pale
+    stone or a glass tower holding the sky's colour is not sky, nor a sunlit
+    trunk under a white sky."""
+    import cv2
+
+    if plants is None:
+        return t
+    sky, land = t == 1.0, t == 0.0
+    if not sky.any() or not land.any():
+        return t
+    h, w = t.shape
+    rows = np.nonzero(sky.sum(axis=1) > HOLE_ROW * w)[0]
+    if not len(rows):
+        return t
+    land = land.copy()
+    land[rows.max() + 1:] = False
+    lab = cv2.cvtColor(np.ascontiguousarray(rgb, dtype=np.float32), cv2.COLOR_RGB2LAB)
+    scaled = np.stack([lab[..., 0] / 100.0, (lab[..., 1] + 128.0) / 256.0, (lab[..., 2] + 128.0) / 256.0], -1)
+    n = HOLE_BINS
+    bins = np.clip((scaled * n).astype(np.int32), 0, n - 1)
+    flat = (bins[..., 0] * n + bins[..., 1]) * n + bins[..., 2]
+
+
+    def share(where: np.ndarray) -> np.ndarray:
+        counts = np.bincount(flat[where], minlength=n ** 3).astype(np.float32).reshape(n, n, n)
+        counts = _smoothed(counts)
+        return (counts / max(float(counts.sum()), 1.0)).reshape(-1)
+
+    of_sky, of_land = share(sky), share(land)
+    odds = of_sky / np.maximum(of_sky + of_land, 1e-12)
+    # The plants as SegFormer sees them, and a little round them: it sees a
+    # large hole in a canopy as partly sky already.
+    near = max(1, round(max(h, w) * HOLE_REACH))
+    leafy = (cv2.dilate((plants > 0.5).astype(np.uint8), _disk(near)) > 0) | (plants > 0.25)
+    found = land & (odds[flat] > HOLE_ODDS) & leafy
+    if not found.any() or found.sum() > HOLE_MOST * sky.sum():
+        # More "sky" in the land than a model could have missed: the colours
+        # do not tell the two apart here.
+        return t
+    hole = found.astype(np.uint8)
+    out = t.copy()
+    out[(cv2.dilate(hole, _disk(max(2, band // 2))) > 0) & land] = 0.5
+    out[cv2.erode(hole, _disk(2)) > 0] = 1.0
+    return out
 
 
 def agreed(first: np.ndarray, second: np.ndarray) -> np.ndarray:
@@ -317,6 +399,143 @@ def light_share(linear: np.ndarray, alpha: np.ndarray, band: int) -> np.ndarray:
     return out.astype(np.float32)
 
 
+# ── Each edge pixel's two parts, finished apart ────────────────────────
+
+
+class _Side:
+    """The sure pixels of one side of an edge, ready to give the colour of
+    those near each edge pixel in any picture of the same size: a blur of them
+    alone, wider where none are near, worked out on a smaller copy (what it
+    gives is smooth) and read at the edge pixels."""
+
+    def __init__(self, sure: np.ndarray, sigma: float, ys: np.ndarray, xs: np.ndarray):
+        import cv2
+
+        h, w = sure.shape
+        self.k = k = max(1, int(sigma // 2))
+        self.small = (max(1, w // k), max(1, h // k))
+        self.sure = np.ascontiguousarray(np.repeat(sure[..., None], 3, axis=2))
+        den = cv2.resize(sure, self.small, interpolation=cv2.INTER_AREA) if k > 1 else sure
+        self.blurs = []                          # (blur width, where it is the one used, its weight)
+        left = np.ones(den.shape, bool)
+        for s in (sigma / k, sigma * 4.0 / k, sigma * 16.0 / k):
+            d = cv2.GaussianBlur(den, (0, 0), s)
+            here = left & (d > 1e-3)
+            if here.any():
+                inv = np.where(here, 1.0 / np.maximum(d, 1e-6), 0.0).astype(np.float32)
+                self.blurs.append((s, np.ascontiguousarray(np.repeat(inv[..., None], 3, axis=2))))
+                left &= ~here
+            if not left.any():
+                break
+        # Farther than that from any: the side's colour over the whole box.
+        total = float(den.sum())
+        self.rest = left[..., None].astype(np.float32) / total if left.any() and total > 0 else None
+        self.found_small = ~left if self.rest is None else np.ones(left.shape, bool)
+        self.at(ys, xs)
+
+    def at(self, ys: np.ndarray, xs: np.ndarray) -> None:
+        """Read at these pixels: their places on the smaller copy's grid, laid
+        out in rows (a remap's picture is at most 32767 a side)."""
+        self.n = n = len(ys)
+        pad = (-n) % 1024
+        fx = np.pad(((xs + 0.5) / self.k - 0.5).astype(np.float32), (0, pad))
+        fy = np.pad(((ys + 0.5) / self.k - 0.5).astype(np.float32), (0, pad))
+        self.map_x, self.map_y = fx.reshape(-1, 1024), fy.reshape(-1, 1024)
+
+    def _read(self, img: np.ndarray, how: int) -> np.ndarray:
+        import cv2
+
+        got = cv2.remap(img, self.map_x, self.map_y, how, borderMode=cv2.BORDER_REPLICATE)
+        return got.reshape(-1, *img.shape[2:])[: self.n]
+
+    def found(self) -> np.ndarray:
+        import cv2
+
+        return self._read(self.found_small.astype(np.float32), cv2.INTER_NEAREST) > 0.5
+
+    def colour(self, img: np.ndarray) -> np.ndarray:
+        """The side's colour near each edge pixel in ``img``, (N, 3)."""
+        import cv2
+
+        num = cv2.multiply(np.ascontiguousarray(img, dtype=np.float32), self.sure)
+        if self.k > 1:
+            num = cv2.resize(num, self.small, interpolation=cv2.INTER_AREA)
+        out = None
+        for s, inv in self.blurs:
+            part = cv2.multiply(cv2.GaussianBlur(num, (0, 0), s), inv)
+            out = part if out is None else cv2.add(out, part)
+        if self.rest is not None:
+            part = self.rest * num.reshape(-1, 3).sum(axis=0)
+            out = part.astype(np.float32) if out is None else cv2.add(out, part.astype(np.float32))
+        if out is None:
+            return np.zeros((self.n, 3), np.float32)
+        return self._read(out, cv2.INTER_LINEAR)
+
+
+def _mix(shown: np.ndarray, matte: np.ndarray) -> Optional[tuple]:
+    """What :func:`recomposed` reads from the unedited picture alone: the box
+    round the edge, the edge pixels in it, its two sides, each edge pixel's
+    share of the chosen side and what the mix does not explain. ``None`` when
+    the matte has no edge."""
+    edge = (matte > 0.02) & (matte < 0.98)
+    if not edge.any():
+        return None
+    ys, xs = np.nonzero(edge)
+    h, w = matte.shape
+    sigma = max(1.5, max(h, w) * RECOMPOSE_SIGMA)
+    pad = int(np.ceil(8 * sigma))
+    y0, y1 = max(0, ys.min() - pad), min(h, ys.max() + 1 + pad)
+    x0, x1 = max(0, xs.min() - pad), min(w, xs.max() + 1 + pad)
+    m = matte[y0:y1, x0:x1]
+    ys, xs = ys - y0, xs - x0
+    chosen = _Side((m >= 0.98).astype(np.float32), sigma, ys, xs)
+    other = _Side((m <= 0.02).astype(np.float32), sigma, ys, xs)
+    keep = chosen.found() & other.found()
+    if not keep.any():
+        return None
+    ys, xs = ys[keep], xs[keep]
+    for side in (chosen, other):
+        side.at(ys, xs)
+    before = shown[y0:y1, x0:x1]
+    b_in, f_in = chosen.colour(before), other.colour(before)
+    px = before[ys, xs]
+    d = b_in - f_in
+    dd = (d * d).sum(axis=1)
+    # Where the two sides are not told apart by colour, the share is the matte's.
+    a = np.where(dd > RECOMPOSE_APART ** 2, ((px - f_in) * d).sum(axis=1) / np.maximum(dd, 1e-6), m[ys, xs])
+    a = np.clip(a, 0.0, 1.0)[:, None].astype(np.float32)
+    rest = (px - ((1.0 - a) * f_in + a * b_in)).astype(np.float32)
+    return (y0, y1, x0, x1), ys, xs, chosen, other, a, rest
+
+
+def recomposed(enc: np.ndarray, shown: np.ndarray, matte: np.ndarray, kept: Optional[dict] = None) -> np.ndarray:
+    """``enc`` (the finished picture, display-encoded) with each pixel on the
+    edge of ``matte`` (a selection, 0..1 at enc's size) made again from its two
+    parts, each finished as its own side was.
+
+    A pixel on a sky's edge is part sky, part leaf. A mask's change of colour
+    given to it whole by its share turns the leaf's part too: a hue that makes
+    the sky green makes an orange leaf's edge purple. So each edge pixel is read
+    in ``shown`` (the picture unedited) as a mix of the colours of the sure
+    pixels of either side near it, and drawn again as the same mix of what those
+    became in ``enc``, keeping what the mix does not explain (its own detail).
+    ``kept`` (a dict kept with the frame and this matte) keeps what is read from
+    ``shown``, which no edit changes."""
+    mix = kept.get("mix") if kept is not None else None
+    if mix is None:
+        mix = _mix(shown, matte)
+        if kept is not None:
+            kept["mix"] = mix if mix is not None else False
+    if not mix:
+        return enc
+    (y0, y1, x0, x1), ys, xs, chosen, other, a, rest = mix
+    after = enc[y0:y1, x0:x1]
+    made = (1.0 - a) * other.colour(after) + a * chosen.colour(after) + rest
+    out = enc.copy()
+    out[y0 + ys, x0 + xs] = np.clip(made, 0.0, 1.0)
+    return out
+
+
 # ── A frame's selections ────────────────────────────────────────────────
 
 
@@ -355,6 +574,24 @@ def _sam3_sky(frame, h: int, w: int) -> Optional[np.ndarray]:
     return (1.0 / (1.0 + np.exp(-np.clip(logit, -30.0, 30.0)))).astype(np.float32)
 
 
+def _plants(frame, h: int, w: int) -> Optional[np.ndarray]:
+    """Where SegFormer sees trees and plants in ``frame``, 0..1 at (h, w); ``None``
+    when it cannot be read."""
+    from adjust import segment
+
+    probs = frame._mattes.get("_ade")
+    if probs is None:
+        try:
+            segment._rough("sky", segment._small_picture(frame), frame._mattes)
+        except Exception as exc:          # the holes are not worth losing the edge for
+            logger.warning("[edges] could not tell where the plants are: %s", exc)
+            return None
+        probs = frame._mattes.get("_ade")
+    if probs is None:
+        return None
+    return np.clip(_at(probs[list(PLANTS)].sum(axis=0), h, w), 0.0, 1.0)
+
+
 def _sky(frame, rough: np.ndarray, rgb: np.ndarray, band: int) -> np.ndarray:
     h, w = rgb.shape[:2]
     rough = _at(rough, h, w)
@@ -377,7 +614,7 @@ def _sky(frame, rough: np.ndarray, rgb: np.ndarray, band: int) -> np.ndarray:
         # Not an edge but a selection unsure of itself: the matting model would
         # have too little that is sure to go by.
         return np.clip(rough, 0.0, 1.0)
-    return vitmatte(rgb, t)
+    return vitmatte(rgb, holes(rgb, t, band, _plants(frame, h, w)))
 
 
 def _people(frame, rough: np.ndarray, rgb: np.ndarray, band: int) -> np.ndarray:
@@ -462,7 +699,7 @@ def refine(frame, kind: str, rough: np.ndarray) -> np.ndarray:
 # (:func:`working`). Everything else waits for it: an export is never drawn with
 # the rough edge.
 
-VERSION = 1
+VERSION = 2
 KEPT_IN_MEMORY = 3
 
 _store_dir: Optional[Path] = None
