@@ -77,6 +77,22 @@ class TestDeciding:
         assert np.allclose(out[95:105], 0.75)              # blended across overlaps, no seam
         assert out[:95].min() == 1.0 and out[105:].max() == 0.0
 
+    def test_an_object_in_front_is_given_to_vitmatte_as_itself(self):
+        h, w = 64, 64
+        t = np.zeros((h, w), np.float32)
+        t[:, :28] = 1.0
+        t[:, 28:36] = 0.5
+        given = []
+
+        def run(x):
+            given.append(x[0, 3, 0, 0])                    # the split's channel, at a sure pixel of the object
+            return np.full((1, 1, x.shape[2], x.shape[3]), 0.25, np.float32)
+
+        out = edges.vitmatte(np.full((h, w, 3), 0.5, np.float32), t, run=run, front=True)
+        assert given == [1.0]
+        assert np.allclose(out[:, 28:36], 0.25)             # its answer, not turned round
+        assert out[:, :28].min() == 1.0 and out[:, 36:].max() == 0.0
+
     def test_modnet_reads_a_crop_round_the_people_and_fills_only_the_band(self):
         h, w = 200, 300
         t = np.zeros((h, w), np.float32)
@@ -215,6 +231,18 @@ class TestRecomposed:
         render._edges_recomposed(frame, enc, [{"kind": "sky", "hue": -60}])
         assert len(seen) == 2 and seen[0] is seen[1]              # kept between renders
 
+    def test_an_object_mask_that_changes_colour_has_its_edge_recomposed(self, monkeypatch):
+        from adjust import objects, render
+
+        shown, matte = self._scene()
+        frame = LinearFrame(np.full(shown.shape, 0.3, np.float32))
+        asked = []
+        monkeypatch.setattr(objects, "whole_matte", lambda frame, matte_id: asked.append(matte_id) or matte)
+        seen = []
+        monkeypatch.setattr(edges, "recomposed", lambda enc, shown, m, kept=None: seen.append(kept) or enc)
+        render._edges_recomposed(frame, np.zeros_like(shown), [{"kind": "object", "matte": "ab" * 16, "tint": 40}])
+        assert asked == ["ab" * 16] and len(seen) == 1
+
 
 class TestRefine:
     def test_without_its_model_a_selection_is_kept_as_chosen(self, tmp_path, monkeypatch):
@@ -346,6 +374,50 @@ class TestKept:
         rough = _half()
         assert edges.edged(_frame_of(150, 100, scale=0.25), "sky", rough) is rough
         assert not kept
+
+
+class TestObjects:
+    def test_each_kept_object_has_its_own_edge_drawn_at_full_size(self, kept, monkeypatch):
+        from adjust import objects
+
+        stored = {"aa" * 16: _half(), "bb" * 16: _half(edge=40)}
+        monkeypatch.setattr(objects, "load", lambda matte_id: stored.get(matte_id))
+        frame = _frame_of(600, 400)
+        first = objects.whole_matte(frame, "aa" * 16)
+        assert kept == [("object", 600, 400)] and first.shape == (400, 600)
+        assert objects.whole_matte(frame, "aa" * 16) is first          # kept on the frame
+        objects.whole_matte(frame, "bb" * 16)
+        assert len(kept) == 2                                          # another object, another edge
+        objects.whole_matte(_frame_of(150, 100, scale=0.25), "aa" * 16)
+        assert len(kept) == 2                                          # a smaller frame shrinks it
+        assert objects.whole_matte(frame, "cc" * 16) is None           # not here: reaches nothing
+
+    def test_the_develop_view_has_the_kept_object_until_its_edge_is_drawn(self, kept, monkeypatch):
+        import threading
+
+        from adjust import objects
+
+        go = threading.Event()
+
+        def whole(frame):
+            go.wait(5)
+            return _frame_of(600, 400)
+
+        rough = _half()
+        monkeypatch.setattr(edges, "_whole_frame", whole)
+        monkeypatch.setattr(objects, "load", lambda matte_id: rough)
+        frame = _frame_of(150, 100, scale=0.25)
+        with edges.impatient():
+            assert objects.whole_matte(frame, "aa" * 16) is rough
+        assert edges.working(KEY[0])
+        go.set()
+        for _ in range(200):
+            if not edges.working(KEY[0]):
+                break
+            threading.Event().wait(0.02)
+        with edges.impatient():
+            then = objects.whole_matte(frame, "aa" * 16)
+        assert then is not rough and then.shape == (100, 150)
 
 
 def test_a_real_sky_edge_is_drawn_when_the_models_are_here():

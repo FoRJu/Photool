@@ -3860,6 +3860,9 @@ export default function DevelopView({ filepath, startVersion = 0, photos, picked
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [rendering, setRendering] = useState(false);
+  // A sky's, the people's or an object's edge is being drawn at the photo's own
+  // size; meanwhile the preview has its model's rougher edge.
+  const [edgesWorking, setEdgesWorking] = useState(false);
   const [hasLook, setHasLook] = useState(false);   // this frame has a camera look to dial
   // How established that look is (none | learning | own | ready), and from how
   // many frames: said once, quietly, under the Look heading.
@@ -4203,11 +4206,12 @@ export default function DevelopView({ filepath, startVersion = 0, photos, picked
   }, []);
 
   // While the noise reduction is being made the preview is drawn without it, and
-  // asked for again every so often until it is there (for a minute at most). So
+  // asked for again every so often until it is there (for a few minutes at most). So
   // too while a mask's edge is drawn at full size: meanwhile it has the model's own.
   const noisePoll = useRef({ timer: null, tries: 0 });
   useEffect(() => {
     setNoiseState("off");
+    setEdgesWorking(false);
     return () => {
       clearTimeout(noisePoll.current.timer);
       noisePoll.current.tries = 0;
@@ -4228,6 +4232,7 @@ export default function DevelopView({ filepath, startVersion = 0, photos, picked
         if (!result || !mounted.current) continue;
         waiting = result.noise === "working" || result.edges === "working" ? want : null;
         setNoiseState(result.noise);
+        setEdgesWorking(result.edges === "working");
         if (previewUrl.current) URL.revokeObjectURL(previewUrl.current);
         previewUrl.current = result.url;
         setPreview(result.url);
@@ -4247,12 +4252,14 @@ export default function DevelopView({ filepath, startVersion = 0, photos, picked
       if (mounted.current) setRendering(false);
     }
     clearTimeout(noisePoll.current.timer);
-    if (waiting && mounted.current && noisePoll.current.tries < 60) {
+    // Every second for the first half minute, then every three for five more: an
+    // edge waits its turn behind other photos' and can take minutes on a busy machine.
+    if (waiting && mounted.current && noisePoll.current.tries < 130) {
       noisePoll.current.tries += 1;
       noisePoll.current.timer = setTimeout(() => {
         if (!previewNext.current) previewNext.current = waiting;
         drawPreviews();
-      }, 1000);
+      }, noisePoll.current.tries <= 30 ? 1000 : 3000);
     } else if (!waiting) {
       noisePoll.current.tries = 0;
     }
@@ -5104,10 +5111,10 @@ ${known.license}
         // A depth band's last picture stays up while its sliders move on.
         setMattes((had) => ({ ...had, [key]: url, ...(depth ? { _depth: url } : {}) }));
         // Its edge is still being drawn at full size: asked for again until it is
-        // (for a minute at most).
+        // (as the preview is, for a few minutes at most).
         const tries = (state.edgeTries ||= {});
-        if (res.headers.get("X-Mask-Edges") === "working" && (tries[key] = (tries[key] || 0) + 1) <= 60) {
-          setTimeout(() => { if (mattesFor.current === state) ask(key, m); }, 1000);
+        if (res.headers.get("X-Mask-Edges") === "working" && (tries[key] = (tries[key] || 0) + 1) <= 130) {
+          setTimeout(() => { if (mattesFor.current === state) ask(key, m); }, tries[key] <= 30 ? 1000 : 3000);
         }
       } catch {
         state.asked.delete(key);
@@ -6474,6 +6481,12 @@ Number(settings.mono) ? (
             <span className="text-xs text-amber-400" title="This frame carries an edit">edited</span>
           )}
           {rendering && <span className="text-xs text-neutral-600">rendering…</span>}
+          {edgesWorking && (
+            <span className="text-xs text-sky-500/80" data-testid="edges-note"
+              title="The mask is shown with a rough edge while its edge is drawn again at the photo's full size. The preview updates by itself when that is done (usually 10–30 seconds); an export waits for it.">
+              refining mask edges…
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-3 text-xs text-neutral-400">
           <span>{position >= 0 ? `${position + 1} / ${photos.length}` : ""}</span>
