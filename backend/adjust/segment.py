@@ -226,9 +226,34 @@ def matte(frame, kind: str, person: Optional[int] = None, areas=None) -> np.ndar
 
         return parts.matte(frame, areas, person)
     key = (kind, int(person)) if person else kind
+    if kind in ("sky", "people", "faces"):
+        from adjust import edges
+
+        edges.settle()           # an edge drawn since this frame took the rough one
     kept = frame._mattes.get(key)
     if kept is not None:
         return kept
+    edged = kind in ("sky", "people") and not person
+    if edged:
+        # Its edge is drawn again at the photograph's own size (adjust.edges),
+        # from the model's own selection, which is kept apart: a frame drawn with
+        # the model's edge while that is being done takes it again then. One
+        # person is read from everyone's, so has it too.
+        from adjust import edges
+
+        chosen = frame._mattes.get(("_chosen", kind))
+        if chosen is None:
+            chosen = frame._mattes[("_chosen", kind)] = _chosen(frame, kind, person)
+        fine = edges.edged(frame, kind, chosen)
+        frame._mattes[key] = fine
+        return fine
+    fine = _chosen(frame, kind, person)
+    frame._mattes[key] = fine
+    return fine
+
+
+def _chosen(frame, kind: str, person: Optional[int]) -> np.ndarray:
+    """``kind`` as its model chose it, at the model's size."""
     sam = _people_by_sam(frame) if kind == "people" else None
     if sam is not None:
         if person:
@@ -242,7 +267,6 @@ def matte(frame, kind: str, person: Optional[int] = None, areas=None) -> np.ndar
         fine = _one_person(frame, int(person))
     else:
         fine = _model_matte(frame, kind)
-    frame._mattes[key] = fine
     return fine
 
 

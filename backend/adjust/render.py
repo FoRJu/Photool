@@ -1413,6 +1413,11 @@ def develop_frame(
     is empty.
     """
     clean = normalize(settings)
+    if "masks" in clean:
+        from adjust import edges
+
+        # A selection's edge drawn since this frame was last drawn without it.
+        edges.settle()
     if "wb_kelvin" in clean and matrix_of(frame, clean) is None:
         # As shot, to within a mired and a unit of tint: the same picture as no
         # white balance at all, and drawn as that.
