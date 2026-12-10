@@ -99,6 +99,10 @@ async def lifespan(app: FastAPI):
 
     segment.configure(config.models_dir)
     parts.configure(config.models_dir)
+    # Their edges are drawn again at each frame's own size by two more (adjust.edges).
+    from adjust import edges
+
+    edges.configure(config.models_dir)
     # How far away things are, for depth masks and lens blur.
     from adjust import depth
 
@@ -112,6 +116,8 @@ async def lifespan(app: FastAPI):
     from adjust import objects
 
     objects.configure(config.models_dir, str(Path(config.db_path).parent / "mattes"))
+    # Each photograph's sky and people edges, drawn once at its own size, beside them.
+    edges.store(str(Path(config.db_path).parent / "mattes" / "edges"))
 
     # Noise reduction's model is kept there too; the denoised mosaics it makes are
     # cache, beside the thumbnails.
@@ -297,7 +303,7 @@ app.add_middleware(
     allow_headers=["*"],
     # Readable by the page: whether a frame has a camera look to dial.
     expose_headers=["X-Camera-Look", "X-Camera-Look-State", "X-Camera-Look-Frames", "X-Camera-Look-Hint",
-                    "X-Noise-Reduction", "X-Lut-Left-Out"],
+                    "X-Noise-Reduction", "X-Lut-Left-Out", "X-Mask-Edges"],
 )
 
 import background  # noqa: E402

@@ -3990,7 +3990,9 @@ export default function DevelopView({ filepath, startVersion = 0, photos, picked
       const blob = await res.blob();
       const bitmap = await createImageBitmap(blob);
       return { url: URL.createObjectURL(blob), bitmap, noise, photoSize: pw && ph ? { w: pw, h: ph } : null,
-               pending: res.headers.get("X-Camera-Look-Pending") === "1" };
+               pending: res.headers.get("X-Camera-Look-Pending") === "1",
+               // A sky's or the people's edge still being drawn at full size.
+               edges: res.headers.get("X-Mask-Edges") || "done" };
     },
     [],
   );
@@ -4201,7 +4203,8 @@ export default function DevelopView({ filepath, startVersion = 0, photos, picked
   }, []);
 
   // While the noise reduction is being made the preview is drawn without it, and
-  // asked for again every so often until it is there (for a minute at most).
+  // asked for again every so often until it is there (for a minute at most). So
+  // too while a mask's edge is drawn at full size: meanwhile it has the model's own.
   const noisePoll = useRef({ timer: null, tries: 0 });
   useEffect(() => {
     setNoiseState("off");
@@ -4223,7 +4226,7 @@ export default function DevelopView({ filepath, startVersion = 0, photos, picked
         previewAsked.current = want;
         const result = await render(filepath, want.body);
         if (!result || !mounted.current) continue;
-        waiting = result.noise === "working" ? want : null;
+        waiting = result.noise === "working" || result.edges === "working" ? want : null;
         setNoiseState(result.noise);
         if (previewUrl.current) URL.revokeObjectURL(previewUrl.current);
         previewUrl.current = result.url;
@@ -5100,6 +5103,12 @@ ${known.license}
         state.urls[key] = url;
         // A depth band's last picture stays up while its sliders move on.
         setMattes((had) => ({ ...had, [key]: url, ...(depth ? { _depth: url } : {}) }));
+        // Its edge is still being drawn at full size: asked for again until it is
+        // (for a minute at most).
+        const tries = (state.edgeTries ||= {});
+        if (res.headers.get("X-Mask-Edges") === "working" && (tries[key] = (tries[key] || 0) + 1) <= 60) {
+          setTimeout(() => { if (mattesFor.current === state) ask(key, m); }, 1000);
+        }
       } catch {
         state.asked.delete(key);
       }

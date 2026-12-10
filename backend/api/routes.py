@@ -3168,7 +3168,15 @@ async def style_preview(req: PreviewRequest, request: Request):
         buf.seek(0)
         return buf, has_look[0], look_note[0], full_size[0]
 
-    rendered = await loop.run_in_executor(None, _render)
+    def _render_now():
+        # A sky's or the people's edge is drawn at the photograph's own size in the
+        # background, and the view asks again meanwhile (X-Mask-Edges).
+        from adjust import edges
+
+        with edges.impatient():
+            return _render()
+
+    rendered = await loop.run_in_executor(None, _render_now)
     if rendered is None:
         raise HTTPException(status_code=500, detail="Could not render preview")
     buf, camera_look, (look_state, look_frames, look_hint), full_size = rendered
@@ -3184,9 +3192,18 @@ async def style_preview(req: PreviewRequest, request: Request):
                                       "X-Camera-Look-Hint": look_hint,
                                       "X-Camera-Look-Pending": "1" if pending[0] else "0",
                                       "X-Noise-Reduction": _noise_state(source, req.adjustment),
+                                      "X-Mask-Edges": _edges_state(source),
                                       # The whole photograph's size, uncropped: what the
                                       # develop view's pixel readout counts in.
                                       "X-Photo-Size": full_size})
+
+
+def _edges_state(source: Path) -> str:
+    """``working`` while a selection's edge of this photograph is being drawn, and
+    the picture just sent had its model's rough edge instead; else ``done``."""
+    from adjust import edges
+
+    return "working" if edges.working(str(source)) else "done"
 
 
 def _noise_state(source: Path, adjustment: "AdjustmentParams") -> str:
@@ -3897,6 +3914,12 @@ async def develop_mask_image(req: MaskImageRequest, request: Request):
     config = request.app.state.config
 
     def _render():
+        from adjust import edges
+
+        with edges.impatient():
+            return _drawn()
+
+    def _drawn():
         frame = _mask_frame(config, req.filepath, req.size, req)
         if frame is None:
             return None
@@ -3910,15 +3933,21 @@ async def develop_mask_image(req: MaskImageRequest, request: Request):
         buf = _io.BytesIO()
         Image.fromarray((matte * 255.0 + 0.5).astype(np.uint8), "L").save(buf, format="PNG")
         buf.seek(0)
-        return buf
+        return buf, getattr(frame, "source_key", None)
 
     try:
-        buf = await _run_blocking(_render)
+        drawn = await _run_blocking(_render)
     except ModelsUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc))
-    if buf is None:
+    if drawn is None:
         raise HTTPException(status_code=404, detail="Could not read this frame")
-    return Response(content=buf.getvalue(), media_type="image/png", headers={"Cache-Control": "no-cache"})
+    buf, key = drawn
+    from adjust import edges
+
+    # While its edge is being drawn the view is sent the model's own, and asks again.
+    working = key is not None and edges.working(str(edges._photo(key)[0]))
+    return Response(content=buf.getvalue(), media_type="image/png",
+                    headers={"Cache-Control": "no-cache", "X-Mask-Edges": "working" if working else "done"})
 
 
 class UprightRequest(FrameGeometry):
