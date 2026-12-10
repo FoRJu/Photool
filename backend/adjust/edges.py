@@ -18,6 +18,8 @@ here, at the frame's own size:
                split, in tiles on the graphics card.
        people  MODNet (Apache-2.0, 26 MB), a portrait model that draws single
                hairs, read on a crop round the people.
+       object  ViTMatte too, for a thing chosen by pointing at it or naming it
+               (adjust.objects): its kept selection is the split's starting point.
 
      Each decides only inside the band: what is chosen stays what the
      selection's own model chose.
@@ -67,7 +69,7 @@ MODELS = {
     ),
 }
 # The kinds whose edges are drawn again, and the model each one needs.
-REFINED = {"sky": "vitmatte", "people": "modnet"}
+REFINED = {"sky": "vitmatte", "people": "modnet", "object": "vitmatte"}
 
 # The largest picture the edge is drawn at (its longer side): a whole 24 MP frame.
 EDGE_SIZE = 6144
@@ -196,11 +198,22 @@ def trimap(rough: np.ndarray, band: int) -> np.ndarray:
     # Split at the selection's own edge (half chosen), not where its model was
     # sure: a model unsure over half the frame would leave the matting model
     # nothing sure to go by there, and it calls the lot chosen.
-    k = _disk(band)
     t = np.full(rough.shape, 0.5, np.float32)
-    t[cv2.erode((rough >= 0.5).astype(np.uint8), k) > 0] = 1.0
-    t[cv2.erode((rough < 0.5).astype(np.uint8), k) > 0] = 0.0
+    t[_eroded(rough >= 0.5, band)] = 1.0
+    t[_eroded(rough < 0.5, band)] = 0.0
     return t
+
+
+def _eroded(where: np.ndarray, radius: int) -> np.ndarray:
+    """``where`` eroded by a disk of ``radius``: what is farther than that from
+    anything outside it. As a distance, not an erosion by the disk itself, which
+    is seconds at a whole frame's size and a wide band."""
+    import cv2
+
+    inside = where.astype(np.uint8)
+    if inside.all():
+        return inside > 0
+    return cv2.distanceTransform(inside, cv2.DIST_L2, cv2.DIST_MASK_PRECISE) > radius
 
 
 def _smoothed(counts: np.ndarray) -> np.ndarray:
@@ -256,7 +269,7 @@ def holes(rgb: np.ndarray, t: np.ndarray, band: int, plants: Optional[np.ndarray
     # The plants as SegFormer sees them, and a little round them: it sees a
     # large hole in a canopy as partly sky already.
     near = max(1, round(max(h, w) * HOLE_REACH))
-    leafy = (cv2.dilate((plants > 0.5).astype(np.uint8), _disk(near)) > 0) | (plants > 0.25)
+    leafy = ~_eroded(plants <= 0.5, near) | (plants > 0.25)
     found = land & (odds[flat] > HOLE_ODDS) & leafy
     if not found.any() or found.sum() > HOLE_MOST * sky.sum():
         # More "sky" in the land than a model could have missed: the colours
@@ -299,10 +312,12 @@ def _ramp(n: int, full: bool) -> np.ndarray:
     return np.maximum(np.minimum(r, r[::-1]), 1e-3)
 
 
-def vitmatte(rgb: np.ndarray, t: np.ndarray, run=None) -> np.ndarray:
+def vitmatte(rgb: np.ndarray, t: np.ndarray, run=None, front: bool = False) -> np.ndarray:
     """The band of ``t`` decided by ViTMatte over ``rgb`` (display-encoded 0..1),
     0..1 float32 at its size; the sure parts as ``t`` has them. ``run`` takes
-    the model's input and gives its output (the model on the card by default)."""
+    the model's input and gives its output (the model on the card by default).
+    ``front``: what is chosen is a thing in front (an object), not what lies
+    behind everything (the sky)."""
     run = run or (lambda x: _run("vitmatte", {"pixel_values": x}))
     h, w = t.shape
     unsure = t == 0.5
@@ -320,10 +335,13 @@ def vitmatte(rgb: np.ndarray, t: np.ndarray, run=None) -> np.ndarray:
             tile, tt = rgb[y0:y1, x0:x1], t[y0:y1, x0:x1]
             th, tw = tt.shape
             ph, pw = (-th) % 32, (-tw) % 32
-            # Trained with the object in front as what is chosen: given the other side.
-            x_in = np.concatenate([(tile - 0.5) / 0.5, (1.0 - tt)[..., None]], axis=2).astype(np.float32)
+            # Trained with the thing in front as what is chosen: a sky is given
+            # the other side.
+            given = tt if front else 1.0 - tt
+            x_in = np.concatenate([(tile - 0.5) / 0.5, given[..., None]], axis=2).astype(np.float32)
             x_in = np.pad(x_in, ((0, ph), (0, pw), (0, 0)), mode="reflect")
-            alpha = 1.0 - run(x_in.transpose(2, 0, 1)[None])[0, 0, :th, :tw]
+            alpha = run(x_in.transpose(2, 0, 1)[None])[0, 0, :th, :tw]
+            alpha = alpha if front else 1.0 - alpha
             weight = np.outer(_ramp(th, th == h), _ramp(tw, tw == w))
             acc[y0:y1, x0:x1] += alpha * weight
             total[y0:y1, x0:x1] += weight
@@ -364,11 +382,24 @@ def _side_mean(lum: np.ndarray, sure: np.ndarray, sigma: float) -> np.ndarray:
     Where none are near, a wider one; where none are near that, the pixel's own."""
     import cv2
 
+    h, w = lum.shape
     out = lum.copy()
     missing = np.ones(lum.shape, bool)
+    lit = (lum * sure).astype(np.float32)
+    sure = sure.astype(np.float32)
     for s in (sigma, sigma * 4.0):
-        num = cv2.GaussianBlur(lum * sure, (0, 0), s)
-        den = cv2.GaussianBlur(sure, (0, 0), s)
+        # A wide blur is smooth: worked out on a smaller copy (a 4σ blur of a
+        # whole 24 MP frame is seconds) and brought back up.
+        k = max(1, int(s // 4))
+        if k > 1:
+            small = (max(1, w // k), max(1, h // k))
+            num = cv2.GaussianBlur(cv2.resize(lit, small, interpolation=cv2.INTER_AREA), (0, 0), s / k)
+            den = cv2.GaussianBlur(cv2.resize(sure, small, interpolation=cv2.INTER_AREA), (0, 0), s / k)
+            num = cv2.resize(num, (w, h), interpolation=cv2.INTER_LINEAR)
+            den = cv2.resize(den, (w, h), interpolation=cv2.INTER_LINEAR)
+        else:
+            num = cv2.GaussianBlur(lit, (0, 0), s)
+            den = cv2.GaussianBlur(sure, (0, 0), s)
         found = missing & (den > 1e-3)
         out[found] = num[found] / den[found]
         missing &= ~found
@@ -628,6 +659,20 @@ def _people(frame, rough: np.ndarray, rgb: np.ndarray, band: int) -> np.ndarray:
     return modnet(rgb, t)
 
 
+def _object(frame, rough: np.ndarray, rgb: np.ndarray, band: int) -> np.ndarray:
+    """A kept object's edge: its selection was already followed to the edges of
+    the picture it was chosen on (2560 or 4096 px); here to the photograph's."""
+    h, w = rgb.shape[:2]
+    rough = _at(rough, h, w)
+    t = trimap(rough, band)
+    if (t == 0.5).mean() > MAX_UNSURE:
+        return np.clip(rough, 0.0, 1.0)
+    return vitmatte(rgb, t, front=True)
+
+
+_DRAWERS = {"sky": _sky, "people": _people, "object": _object}
+
+
 def _linear_at(frame, h: int, w: int) -> np.ndarray:
     import cv2
 
@@ -652,7 +697,7 @@ def _drawn(frame, kind: str, rough: np.ndarray, whole=None) -> np.ndarray:
         h, w = rgb.shape[:2]
         band = max(4, round(max(h, w) * BAND))
         with _lock:
-            alpha = (_sky if kind == "sky" else _people)(frame, rough, rgb, band)
+            alpha = _DRAWERS[kind](frame, rough, rgb, band)
         out = light_share(_linear_at(whole, h, w), alpha, band)
     finally:
         whole._mattes.pop("_edge_rgb", None)     # a whole frame's worth: not kept
@@ -741,8 +786,11 @@ def _photo(source_key) -> tuple:
     return source_key
 
 
-def _name(source_key, kind: str) -> str:
-    return hashlib.sha1(repr((VERSION, kind, source_key)).encode("utf-8")).hexdigest()
+def _name(source_key, kind: str, ident: Optional[str] = None) -> str:
+    """The kept edge's name; ``ident`` tells apart selections of one kind (a
+    kept object's own name)."""
+    key = (VERSION, kind, source_key) if ident is None else (VERSION, kind, ident, source_key)
+    return hashlib.sha1(repr(key).encode("utf-8")).hexdigest()
 
 
 def _path(name: str) -> Optional[Path]:
@@ -886,17 +934,18 @@ def _ask(name: str, frame, kind: str, rough: np.ndarray) -> None:
     _jobs.put((name, frame, kind, rough))
 
 
-def edged(frame, kind: str, rough: np.ndarray) -> np.ndarray:
+def edged(frame, kind: str, rough: np.ndarray, ident: Optional[str] = None) -> np.ndarray:
     """``rough``, ``frame``'s selection of ``kind`` as its model chose it, with
     the photograph's own edge, at the frame's size. Drawn when it is not kept
     yet, and waited for; except within :func:`impatient`, where until it is
-    drawn the frame has ``rough`` (and :func:`settle` puts that right)."""
+    drawn the frame has ``rough`` (and :func:`settle` puts that right).
+    ``ident`` names the selection among others of its kind (an object's)."""
     if not _edged_at_all(kind, rough):
         return rough
     if getattr(frame, "source_key", None) is None or _store_dir is None:
         return refine(frame, kind, rough)
     h, w = frame.rgb.shape[:2]
-    name = _name(frame.source_key, kind)
+    name = _name(frame.source_key, kind, ident)
     found = _stored(name)
     if found is None and name not in _given_up:
         if _patient.get() or _is_whole(frame):
@@ -916,7 +965,7 @@ def working(source: str) -> bool:
 
 
 # What a frame keeps that was made from its selections.
-_SELECTIONS = ("sky", "people", "faces")
+_SELECTIONS = ("sky", "people", "faces", "object")
 
 
 def settle() -> None:

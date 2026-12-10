@@ -1226,9 +1226,9 @@ def mask_reach(frame: LinearFrame, m: dict) -> Optional[np.ndarray]:
 
         matte = whole_matte(frame, m["kind"], m.get("person"), m.get("areas"))
     elif m["kind"] == "object":
-        from adjust.objects import load
+        from adjust.objects import whole_matte
 
-        matte = load(m.get("matte"))
+        matte = whole_matte(frame, m.get("matte"))
     elif m["kind"] == "depth":
         from adjust import depth
         from faces.models import ModelsUnavailable
@@ -1381,9 +1381,9 @@ _COLOUR_KEYS = ("hue", "saturation", "temperature", "tint")
 
 
 def _edges_recomposed(frame: LinearFrame, enc: np.ndarray, masks: list) -> np.ndarray:
-    """``enc`` with the edge of each sky or people mask that changes colour
-    made again from its two sides' finished colours."""
-    from adjust import edges
+    """``enc`` with the edge of each sky, people or object mask that changes
+    colour made again from its two sides' finished colours."""
+    from adjust import edges, objects
     from adjust.masks import active
     from adjust.segment import sample, whole_matte
 
@@ -1391,12 +1391,17 @@ def _edges_recomposed(frame: LinearFrame, enc: np.ndarray, masks: list) -> np.nd
     for m in active(masks):
         if m["kind"] not in edges.REFINED or not any(m.get(k) for k in _COLOUR_KEYS):
             continue
-        matte = whole_matte(frame, m["kind"], m.get("person"), m.get("areas"))
+        if m["kind"] == "object":
+            matte = objects.whole_matte(frame, m.get("matte"))
+            which = ("_recomposed", "object", m.get("matte"))
+        else:
+            matte = whole_matte(frame, m["kind"], m.get("person"), m.get("areas"))
+            which = ("_recomposed", m["kind"], m.get("person"), str(m.get("areas")))
         if matte is None:
             continue
         # What is read from the unedited picture is kept with the frame, for
         # as long as it has this selection (an edge drawn since is another).
-        kept = frame._mattes.setdefault(("_recomposed", m["kind"], m.get("person"), str(m.get("areas"))), {})
+        kept = frame._mattes.setdefault(which, {})
         if kept.get("matte") is not matte:
             kept.clear()
             kept["matte"] = matte

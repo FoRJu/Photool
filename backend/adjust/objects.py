@@ -556,6 +556,25 @@ def load(matte_id: str) -> Optional[np.ndarray]:
     return matte
 
 
+def whole_matte(frame, matte_id: str) -> Optional[np.ndarray]:
+    """A kept selection with its edge drawn again at the photograph's own size
+    (adjust.edges), at ``frame``'s size; a loupe patch reads its anchor's.
+    ``None`` when the selection is not here. The kept selection stays as it was
+    chosen: the edge is drawn from it, the same for every size of the frame."""
+    from adjust import edges
+
+    rough = load(matte_id)
+    if rough is None:
+        return None
+    whole = getattr(frame, "anchor_of", None) or frame
+    edges.settle()               # an edge drawn since this frame took the rough one
+    key = ("object", matte_id)
+    kept = whole._mattes.get(key)
+    if kept is None:
+        kept = whole._mattes[key] = edges.edged(whole, "object", rough, matte_id)
+    return kept
+
+
 def png(matte: np.ndarray) -> bytes:
     from PIL import Image
 
