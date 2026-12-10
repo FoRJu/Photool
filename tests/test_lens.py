@@ -155,6 +155,38 @@ def test_a_jpeg_has_no_profile_to_learn(tmp_path):
     assert lens_profile(path, np.zeros((40, 60, 3), np.float32)) is None
 
 
+def test_two_decodes_asking_at_once_share_one_measurement(tmp_path, monkeypatch):
+    """Each measurement differs a little; two would give one photograph two
+    corrected geometries (and two of every selection's edge)."""
+    import threading
+    import time
+
+    from export import engine
+
+    path = tmp_path / "IMG_0001.CR3"
+    path.write_bytes(b"raw")
+    monkeypatch.setattr(engine, "_LENS_PROFILES", engine.OrderedDict())
+    measured = []
+
+    def measure(source, rgb, key):
+        measured.append(source)
+        time.sleep(0.2)
+        model = {"a1": -0.04 - 0.01 * len(measured)}
+        with engine._PREVIEW_LOCK:
+            engine._LENS_PROFILES[key] = model
+        return model
+
+    monkeypatch.setattr(engine, "_measured_lens", measure)
+    got = []
+    threads = [threading.Thread(target=lambda: got.append(engine.lens_profile(path, None))) for _ in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(measured) == 1
+    assert got == [got[0]] * 3
+
+
 def test_a_real_frame_lines_up_with_its_camera_jpeg_when_corrected():
     """On the R6 II and RF24-105 at 24 mm: the corners of the developed RAW sit
     25 px from the camera's JPEG at 1600 px, and under a pixel once corrected."""

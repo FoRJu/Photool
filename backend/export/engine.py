@@ -2129,6 +2129,10 @@ def frame_of(source: Path, rgb):
 # The camera's distortion correction, by file: (path, mtime) -> model or None.
 _LENS_PROFILES: "OrderedDict[tuple, object]" = OrderedDict()
 _LENS_PROFILE_LIMIT = 256
+# The photograph whose lens is being measured: another decode of it waits for that
+# answer rather than measuring its own, which differs a little (two corrected
+# geometries of one photograph, and a selection's edge drawn for each).
+_LENS_BUSY: dict = {}
 # The size the camera's JPEG is registered onto the RAW at: its terms agree with
 # those found at 768 px, and the shift and the corners are measured twice as finely.
 LENS_REGISTER_SIZE = 1536
@@ -2149,6 +2153,20 @@ def lens_profile(source: Path, rgb) -> Optional[dict]:
     with _PREVIEW_LOCK:
         if key in _LENS_PROFILES:
             return _LENS_PROFILES[key]
+        busy = _LENS_BUSY.setdefault(key, threading.Lock())
+    with busy:
+        with _PREVIEW_LOCK:
+            if key in _LENS_PROFILES:
+                return _LENS_PROFILES[key]
+        try:
+            return _measured_lens(source, rgb, key)
+        finally:
+            with _PREVIEW_LOCK:
+                _LENS_BUSY.pop(key, None)
+
+
+def _measured_lens(source: Path, rgb, key: tuple) -> Optional[dict]:
+    """:func:`lens_profile` measured, and kept under ``key``."""
     model = None
     try:
         import numpy as np

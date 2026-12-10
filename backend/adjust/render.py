@@ -1375,6 +1375,35 @@ def _light_and_tone(frame: LinearFrame, clean: dict, change: Optional[dict]) -> 
     return enc.copy()
 
 
+# A selection's controls that change colour, not only light: on its edge each
+# pixel's two parts are finished apart (adjust.edges.recomposed).
+_COLOUR_KEYS = ("hue", "saturation", "temperature", "tint")
+
+
+def _edges_recomposed(frame: LinearFrame, enc: np.ndarray, masks: list) -> np.ndarray:
+    """``enc`` with the edge of each sky or people mask that changes colour
+    made again from its two sides' finished colours."""
+    from adjust import edges
+    from adjust.masks import active
+    from adjust.segment import sample, whole_matte
+
+    h, w = enc.shape[:2]
+    for m in active(masks):
+        if m["kind"] not in edges.REFINED or not any(m.get(k) for k in _COLOUR_KEYS):
+            continue
+        matte = whole_matte(frame, m["kind"], m.get("person"), m.get("areas"))
+        if matte is None:
+            continue
+        # What is read from the unedited picture is kept with the frame, for
+        # as long as it has this selection (an edge drawn since is another).
+        kept = frame._mattes.setdefault(("_recomposed", m["kind"], m.get("person"), str(m.get("areas"))), {})
+        if kept.get("matte") is not matte:
+            kept.clear()
+            kept["matte"] = matte
+        enc = edges.recomposed(enc, frame.shown(), sample(matte, (h, w), frame.window), kept)
+    return enc
+
+
 def _mask_map(frame: LinearFrame, masks: Optional[list], key: str, per: float = 1.0) -> Optional[np.ndarray]:
     """One control of the masks over the frame, (H, W): each mask's value
     divided by ``per`` and scaled by its weight, summed. ``None`` when none of
@@ -1525,6 +1554,9 @@ def develop_frame(
             key in clean for key in ("vibrance", "saturation", "fade", "shadow_sat", "highlight_sat",
                                          "midtone_sat")):
         enc = _apply_look(enc, clean, local_saturation, local_hue)
+
+    if clean.get("masks"):
+        enc = _edges_recomposed(frame, enc, clean["masks"])
 
     local_sharpness = _mask_map(frame, clean.get("masks"), "sharpness")
     if "sharpen" in clean or local_sharpness is not None:
