@@ -108,6 +108,10 @@ def camera_image(source: Path, max_resolution: int = 0) -> Optional[Image.Image]
         # Its JPEG, embedded or beside it, is a negative too: the scene is the
         # linear decode's own rendering.
         return _scene_image(source, max_resolution)
+    if merge_source_of(source) is not None:
+        # A merged bracket has no picture of its own: it is drawn with the look
+        # of the frame it was measured against.
+        return merged_image(source, max_resolution)
     img = None
     if source.suffix.lower() in _RAW_EXTENSIONS:
         sibling = _sibling_jpeg_path(source)
@@ -254,6 +258,8 @@ def preview_base(source: Path, size: int) -> Optional[Image.Image]:
 
     if negative_of(source) is not None:
         img = _scene_image(source, size)
+    elif merge_source_of(source) is not None:
+        img = merged_image(source, size)
     else:
         img = _load_image(source, size)
     if img is None:
@@ -1752,6 +1758,38 @@ _NEGATIVES_LIMIT = 4096
 _NEGATIVES_LOCK = threading.Lock()
 
 
+_MERGE_LOOKUP: Optional[Callable[[Path], Optional[Path]]] = None
+
+
+def set_merge_lookup(lookup: Optional[Callable[[Path], Optional[Path]]]) -> None:
+    """How to find the frame a merged bracket was measured against (the catalog
+    knows): the RAW whose camera look the merge borrows."""
+    global _MERGE_LOOKUP
+    _MERGE_LOOKUP = lookup
+
+
+def merged_image(source: Path, size: int) -> Optional[Image.Image]:
+    """A merged bracket as an 8-bit picture with its borrowed camera look: the
+    picture the develop view opens on, for thumbnails and an unedited export."""
+    try:
+        frame = linear_base(source, size or 2400)
+    except Exception as e:
+        logger.warning(f"Could not draw the merge {Path(source).name}: {e}")
+        return None
+    return None if frame is None else frame.encoded()
+
+
+def merge_source_of(source: Path) -> Optional[Path]:
+    if _MERGE_LOOKUP is None:
+        return None
+    try:
+        found = _MERGE_LOOKUP(Path(source))
+    except Exception as e:
+        logger.debug(f"Merge lookup failed for {Path(source).name}: {e}")
+        return None
+    return found if found is not None and found.suffix.lower() in _RAW_EXTENSIONS else None
+
+
 def set_negative_lookup(lookup: Optional[Callable[[Path], Optional[dict]]]) -> None:
     """How to find a photograph's negative description (the catalog knows)."""
     global _NEGATIVE_LOOKUP
@@ -1974,7 +2012,10 @@ def camera_look_for(source: Path, rgb, relearn: bool = False):
     the frame teaches its pool again (learning a folder).
     """
     if source.suffix.lower() not in _RAW_EXTENSIONS:
-        return None
+        # A merge of a bracket (catalog/hdr_merge.py) has no JPEG of its own, but
+        # it is its middle frame with more light in it: it takes that frame's look.
+        base = merge_source_of(source)
+        return camera_look_for(base, rgb, relearn) if base is not None else None
     if negative_of(source) is not None:
         # Its JPEG is a negative too: a look learned from that pair would undo the
         # inversion.

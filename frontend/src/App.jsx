@@ -94,7 +94,7 @@ const SET_KINDS = {
 
 // The badge on a set's tile: on the cover, how many frames and what kind,
 // and a click opens or closes the set; on an opened frame, what it varies by.
-function SetBadge({ photo, open, onToggle, onCover, onBreak }) {
+function SetBadge({ photo, open, onToggle, onCover, onBreak, onMerge }) {
   const s = photo.set;
   if (!s) return null;
   const kind = SET_KINDS[s.kind] || SET_KINDS.other;
@@ -118,7 +118,14 @@ function SetBadge({ photo, open, onToggle, onCover, onBreak }) {
         className={`px-1.5 py-0.5 rounded text-[10px] leading-none border whitespace-nowrap truncate max-w-[11rem]
           ${open ? "bg-indigo-500/90 border-indigo-300 text-black" : "bg-indigo-950/90 border-indigo-500/70 text-indigo-100"}`}
         title={`${s.size} frames, one ${kind.name} (${from}). Stars, picks and rejects go to every frame. Click to ${open ? "fold it back to one tile" : "see its frames"}.`}
-      >{kind.icon} {s.size} {kind.short}{s.kind === "style" && s.value ? ` · ${s.value}` : ""}</button>
+      >{kind.icon} {s.size} {kind.short}{(s.kind === "style" || s.merged) && s.value ? ` · ${s.value}` : ""}</button>
+      {s.kind === "exposure" && onMerge && (
+        <button onClick={(e) => { e.stopPropagation(); onMerge(s.id); }} data-testid="set-merge"
+          className="px-1 py-0.5 rounded bg-neutral-900/85 border border-indigo-500/60 text-indigo-100 text-[10px] leading-none opacity-0 group-hover:opacity-100"
+          title={s.merged ? "Merge these frames again into one HDR photo, replacing the merge shown"
+            : "Merge these frames into one HDR photo: saved beside them as a TIFF, shown on this tile"}>
+          {s.merged ? "Merge again" : "Merge HDR"}</button>
+      )}
       {open && onBreak && (
         <button onClick={(e) => { e.stopPropagation(); onBreak(s.id); }} data-testid="set-break"
           className="px-1 py-0.5 rounded bg-neutral-900/85 border border-neutral-600 text-neutral-300 text-[10px] leading-none hover:text-white"
@@ -1106,7 +1113,8 @@ function ReviewProgress({ stats, resume, onResume, onClearResume, className = ""
 // slideshow and the basket stay on the bar; the culling help (bursts, faces,
 // suggestions, measuring) and tagging open from it.
 
-function FolderActions({ onEditRestored, count, tags, busy, message, onAddToBasket, onSlideshow, onCheckFaces, onSuggestBest, facesChecked = false, onApplyTag, bursts = [], burstCoverage = null, onRejectDuplicates, quality = null, measuring = false, onMeasure, selecting = false, onSelect }) {
+function FolderActions({ onEditRestored, count, tags, busy, message, onAddToBasket, onSlideshow, onCheckFaces, onSuggestBest, facesChecked = false, onApplyTag, bursts = [], burstCoverage = null, onRejectDuplicates, quality = null, measuring = false, onMeasure, selecting = false, onSelect,
+  unmerged = 0, merging = null, onMergeAll = null }) {
   const [tagDraft, setTagDraft] = useState("");
   const [bestCount, setBestCount] = useState(20);
   const canTag = tagDraft.trim().length > 0;
@@ -1158,6 +1166,18 @@ function FolderActions({ onEditRestored, count, tags, busy, message, onAddToBask
           className="px-2.5 py-1 rounded bg-orange-900/50 text-orange-200 hover:bg-orange-900 disabled:opacity-40 transition-colors"
           title="Copy every photo matching the current filters into the export basket"
         >⬡ Basket {count}</button>
+
+        {/* Exposure brackets into HDR photographs (backend catalog/hdr_merge.py),
+            one after another in the background. */}
+        {onMergeAll && (merging || unmerged > 0) && (
+          <button onClick={() => !merging && onMergeAll()} disabled={!!merging} data-testid="merge-all"
+            className="px-2.5 py-1 rounded bg-indigo-900/60 text-indigo-100 hover:bg-indigo-800 disabled:opacity-80 transition-colors"
+            title={merging ? `Merging: ${merging.step || "starting"}`
+              : `Merge each of the ${unmerged} exposure bracket${unmerged === 1 ? "" : "s"} in this folder into one HDR photo. The frames stay as they are; each merge is saved beside them as a TIFF and shown on its set's tile.`}>
+            {merging ? `± Merging ${Math.min(merging.done + 1, merging.total)} of ${merging.total}…`
+              : `± Merge ${unmerged} HDR`}
+          </button>
+        )}
 
         <Menu testid="cull-assist" active={bursts.length > 0}
           title="Help with culling: near-identical bursts, faces, the frames most worth keeping"
@@ -1448,7 +1468,7 @@ function TagChips({ tags, max = 2, size = "text-[9px]" }) {
 // ── Image Grid (lazy loading) ───────────────────────────────────────
 
 function ImageGrid({ photos, folderPath, onSelect, onRate, basketSet, onToggleBasket, burstSizes, hintByPath, proposalByPath = null, onDevelop, onVersions = null, cellSize = THUMB_SIZES.M, selected = null, selecting = false, onPick = null,
-  expandedSets = null, onToggleSet = null, onSetCover = null, onBreakSet = null }) {
+  expandedSets = null, onToggleSet = null, onSetCover = null, onBreakSet = null, onMergeSet = null }) {
   // Prefetch grid thumbnails for next batch as user scrolls
   const prefetchedRef = useRef(new Set());
   
@@ -1544,7 +1564,7 @@ function ImageGrid({ photos, folderPath, onSelect, onRate, basketSet, onToggleBa
           )}
 
           <SetBadge photo={photo} open={!!photo.set && !!expandedSets?.has(photo.set.id)}
-            onToggle={onToggleSet} onCover={onSetCover} onBreak={onBreakSet} />
+            onToggle={onToggleSet} onCover={onSetCover} onBreak={onBreakSet} onMerge={onMergeSet} />
 
           {isPicked && <div className="absolute inset-0 bg-sky-400/15 pointer-events-none" />}
           {onPick && (
@@ -5284,6 +5304,50 @@ function PhotoolApp({ access }) {
     } catch { setPickMessage("The backend is not reachable"); } finally { setPickBusy(false); }
   }, [photos, picked, reloadSets]);
 
+  // HDR merges (catalog/hdr_merge.py): a background job, asked about until it
+  // is done, then the folder is read again to show each merge on its tile.
+  const [mergeJob, setMergeJob] = useState(null);
+  const [mergeMessage, setMergeMessage] = useState("");
+  const startMerge = useCallback(async (body) => {
+    setMergeMessage("");
+    try {
+      const res = await fetch(`${API}/catalog/sets/merge`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      const out = await res.json();
+      if (!res.ok) { setMergeMessage(out.detail || "Not merged"); return; }
+      setMergeJob({ id: out.job, total: out.sets, done: 0, failed: 0, step: "" });
+    } catch { setMergeMessage("The backend is not reachable"); }
+  }, []);
+  useEffect(() => {
+    if (!mergeJob?.id) return undefined;
+    let stop = false;
+    const tick = async () => {
+      try {
+        const state = await fetch(`${API}/catalog/sets/merge/${mergeJob.id}`).then((r) => r.json());
+        if (stop) return;
+        if (state.status === "done") {
+          setMergeJob(null);
+          const failed = state.failed ? ` · ${state.failed} could not be merged: ${state.errors?.[0]?.error || ""}` : "";
+          setMergeMessage(`${state.done - state.failed} HDR merge${state.done - state.failed === 1 ? "" : "s"} made${failed}`);
+          reloadSets();
+          return;
+        }
+        setMergeJob((j) => (j && j.id === state.id ? { ...j, done: state.done, failed: state.failed, step: state.step } : j));
+      } catch { /* asked again on the next tick */ }
+      if (!stop) timer = setTimeout(tick, 1500);
+    };
+    let timer = setTimeout(tick, 1000);
+    return () => { stop = true; clearTimeout(timer); };
+  }, [mergeJob?.id, reloadSets]); // eslint-disable-line react-hooks/exhaustive-deps
+  const unmergedSets = useMemo(() => {
+    const ids = new Set();
+    for (const p of basePhotosRef.current) {
+      if (p.set?.kind === "exposure" && p.set.cover && !p.set.merged) ids.add(p.set.id);
+    }
+    return ids.size;
+  }, [photos]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const basketPicked = useCallback(async () => {
     const items = photos.filter((p) => picked.has(p.filepath))
       .map((p) => ({ filepath: p.filepath, folder: p.folder || selectedFolder, filename: p.filename }));
@@ -6139,7 +6203,7 @@ function PhotoolApp({ access }) {
                       count={photos.length}
                       tags={tags}
                       busy={bulkBusy}
-                      message={bulkMessage}
+                      message={mergeMessage || bulkMessage}
                       onAddToBasket={addFilteredToBasket}
                       onSlideshow={() => playSlides(photos, 0, folderCards[selectedFolder]?.title || selectedFolder)}
                       onCheckFaces={checkBurstFaces}
@@ -6154,6 +6218,9 @@ function PhotoolApp({ access }) {
                       onMeasure={() => measureFolder(selectedFolder, filter)}
                       selecting={picking || picked.size > 0}
                       onSelect={() => (picking || picked.size ? clearPicked() : setPicking(true))}
+                      unmerged={unmergedSets}
+                      merging={mergeJob}
+                      onMergeAll={() => startMerge({ folder: selectedFolder })}
                     />}
                     <div className="flex items-center gap-4 sm:ml-auto flex-wrap">
                       <ReviewProgress
@@ -6200,7 +6267,8 @@ function PhotoolApp({ access }) {
                     hintByPath={hintsWithEyes}
                     proposalByPath={proposals}
                     selected={picked} selecting={picking} onPick={pickPhoto}
-                    expandedSets={expandedSets} onToggleSet={toggleSet} onSetCover={coverSet} onBreakSet={breakSet} />
+                    expandedSets={expandedSets} onToggleSet={toggleSet} onSetCover={coverSet} onBreakSet={breakSet}
+                    onMergeSet={mergeJob ? null : (id) => startMerge({ set_ids: [id] })} />
                 )}
               </>
             )}

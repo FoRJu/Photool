@@ -187,6 +187,23 @@ async def lifespan(app: FastAPI):
 
     set_negative_lookup(negative_for)
 
+    # A merged bracket borrows its middle frame's camera look (catalog/hdr_merge.py).
+    from export.engine import set_merge_lookup
+
+    def merge_source(source: Path):
+        from catalog import sets
+
+        try:
+            rel = source.relative_to(Path(config.library_root)).as_posix()
+        except ValueError:
+            return None
+        if not rel.lower().endswith("-hdr.tif"):
+            return None
+        found = sets.merge_source(db, rel)
+        return Path(config.library_root) / found if found else None
+
+    set_merge_lookup(merge_source)
+
     # Initialize thumbnail queue manager
     queue_manager = ThumbnailQueueManager(
         db=db,

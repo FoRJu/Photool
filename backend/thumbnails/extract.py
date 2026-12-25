@@ -544,6 +544,16 @@ def _source_jpeg(source: Path) -> Optional[bytes]:
     from export import scans
 
     if scans.is_scan(source):
+        from export.engine import merge_source_of, merged_image
+
+        if merge_source_of(source) is not None:
+            # A merged bracket (catalog/hdr_merge.py), drawn with its frame's look
+            # rather than flat, so its tile looks like the frames beside it.
+            img = merged_image(source, 2400)
+            if img is not None:
+                buf = io.BytesIO()
+                img.save(buf, format="JPEG", quality=92)
+                return buf.getvalue()
         # Read at its full depth and shown as the file holds it: this is what gives
         # a 16-bit grey TIFF and a 16-bit PSD a thumbnail at all.
         img = scans.read_8bit(source, 2400)
