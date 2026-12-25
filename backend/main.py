@@ -62,10 +62,17 @@ def _report_storage(app: FastAPI, config) -> dict:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup / shutdown tasks."""
+    from startup_clock import StartupClock
+
+    # Each step's time, in serve.log when it is slow (startup_clock.py).
+    steps = StartupClock()
+    steps.step("reading the settings")
     config = load_config()
     app.state.config = config
 
+    steps.step("checking storage")
     storage = _report_storage(app, config)
+    steps.step("finding exiftool")
 
     # exiftool, looked for where Homebrew puts it as well as on the PATH.
     if exiftool_path.ensure_on_path() is None:
@@ -74,6 +81,7 @@ async def lifespan(app: FastAPI):
 
     # Ensure catalog directory exists. On a read-only volume this fails, which
     # is already reported above — the app still starts and serves reads.
+    steps.step("setting up caches and models")
     for directory in (Path(config.db_path).parent, Path(config.thumbnail_cache)):
         try:
             directory.mkdir(parents=True, exist_ok=True)
@@ -149,6 +157,7 @@ async def lifespan(app: FastAPI):
         print("[startup] Network access ON: other devices must be paired (Devices, in the header)")
 
     # Initialize catalog
+    steps.step("opening the catalog")
     db = CatalogDB(config.db_path)
     try:
         forgotten = db.forget_non_photos(())
@@ -165,7 +174,9 @@ async def lifespan(app: FastAPI):
     # first visit does not wait, and kept until the library changes.
     from api.routes import timeline_rows
 
+    steps.step("warming the picks")
     app.state.catalog.warm_picks(also=[timeline_rows])
+    steps.step("setting up lookups")
 
     # A photograph already edited keeps the camera look it was finished on until the
     # person updates it (export.engine).
@@ -206,6 +217,7 @@ async def lifespan(app: FastAPI):
     set_merge_lookup(merge_source)
 
     # Initialize thumbnail queue manager
+    steps.step("starting the thumbnail queue")
     queue_manager = ThumbnailQueueManager(
         db=db,
         cache=app.state.thumb_cache,
@@ -221,6 +233,7 @@ async def lifespan(app: FastAPI):
     queue_manager.start()
     app.state.queue_manager = queue_manager
 
+    steps.step("counting the catalog")
     print(f"[startup] Library root: {config.library_root}")
     print(f"[startup] Database: {config.db_path}")
     print(f"[startup] Thumbnail cache: {config.thumbnail_cache}")
@@ -240,15 +253,18 @@ async def lifespan(app: FastAPI):
 
     # Exports were indexed as photographs once (every exported frame counted
     # twice); they are not now, and what was indexed then is forgotten.
+    steps.step("forgetting indexed exports")
     if db.writable:
         forgotten = db.forget_folder_tree(EXPORT_DIR)
         if forgotten:
             print(f"[startup] Exports are not library photos: forgot {forgotten} indexed export(s)")
 
+    steps.step("starting the camera data reader")
     exif_fill.wake(config.library_root, db)
 
     # The zone each camera's clock was on, read once per file, and every
     # photograph's time where it was taken (catalog/clock.py).
+    steps.step("starting the camera clocks")
     from catalog import clock
     from places import gazetteer
 
@@ -257,6 +273,7 @@ async def lifespan(app: FastAPI):
 
     # Faces drawn on a cropped photo before issue #37 were kept on the cropped
     # picture: moved onto the frame, once, off the request path.
+    steps.step("starting the drawn-faces repair")
     import threading
 
     from faces.service import repair_drawn_on_edits
@@ -267,6 +284,7 @@ async def lifespan(app: FastAPI):
 
     # Smart search: what each photograph shows, described in the background once
     # the models are here (they are fetched only when it is set up).
+    steps.step("setting up smart search")
     from analysis import clip
 
     clip.configure(config.models_dir)
@@ -276,6 +294,7 @@ async def lifespan(app: FastAPI):
 
     # Photographs no face scan has looked at — a folder never opened, a scan a
     # restart cut short — are scanned once the server has settled.
+    steps.step("starting the face scan, keep-awake and look-ahead")
     from faces import jobs as face_jobs
 
     face_jobs.wake(app, delay=face_jobs.STARTUP_DELAY_SECONDS)
@@ -292,8 +311,10 @@ async def lifespan(app: FastAPI):
 
     # The MCP endpoint's HTTP app is made per lifespan: its session manager can
     # be run only once (see mcp_server.Endpoint).
+    steps.step("setting up MCP")
     app.state.mcp_http = mcp.streamable_http_app(streamable_http_path="/mcp")
     print(f"[startup] MCP: {len(COMMANDS)} tools at /mcp")
+    steps.done()
 
     async with mcp.session_manager.run():
         yield  # app runs
