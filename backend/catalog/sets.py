@@ -308,7 +308,8 @@ def _merges(db, folder: str) -> set[str]:
     with db._connect() as conn:
         rows = conn.execute(
             """SELECT p.filepath FROM photos p LEFT JOIN photo_set_members m ON m.filepath = p.filepath
-               WHERE p.folder = ? AND (m.position < 0 OR LOWER(p.filename) LIKE '%-hdr.tif')""",
+               WHERE p.folder = ? AND (m.position < 0 OR LOWER(p.filename) LIKE '%-hdr.tif'
+                                       OR LOWER(p.filename) LIKE '%-pano.tif')""",
             (folder,)).fetchall()
     return {r[0] for r in rows}
 
@@ -476,7 +477,7 @@ def get_set(db, set_id: int) -> Optional[dict]:
                WHERE m.set_id = ? ORDER BY m.position""", (set_id,)).fetchall()
     return {"id": s["id"], "folder": s["folder"], "kind": s["kind"], "source": s["source"],
             "cover": s["cover"], "merged": next((r["filepath"] for r in members if r["position"] < 0), ""),
-            "members": [{"filepath": r["filepath"], "value": _value(r["value"], r["position"])}
+            "members": [{"filepath": r["filepath"], "value": _value(r["value"], r["position"], s["kind"])}
                         for r in members if r["position"] >= 0]}
 
 
@@ -500,7 +501,7 @@ def sets_in_folder(db, folder: str) -> dict[str, dict]:
         out[r["filepath"]] = {
             "id": r["id"], "kind": r["kind"], "source": r["source"], "size": r["size"],
             "cover": r["member"] == r["cover"], "position": r["position"],
-            "value": _value(r["value"], r["position"]), "merged": r["position"] < 0,
+            "value": _value(r["value"], r["position"], r["kind"]), "merged": r["position"] < 0,
         }
     return out
 
@@ -559,8 +560,15 @@ def fold(records: list, in_sets: dict[str, dict]) -> list:
 MERGED = -1
 
 
-def _value(value: Optional[str], position: int) -> str:
-    return "HDR" if position < 0 else (value or "")
+# The endings of the files a set is merged or stitched into (catalog/hdr_merge.py,
+# catalog/pano_stitch.py), in lower case.
+MERGE_SUFFIXES = ("-hdr.tif", "-pano.tif")
+
+
+def _value(value: Optional[str], position: int, kind: str = "") -> str:
+    if position < 0:
+        return "stitched" if kind == "pano" else "HDR"
+    return value or ""
 
 
 def attach_merge(db, set_id: int, filepath: str) -> None:
@@ -587,12 +595,17 @@ def bracket_frames(db, set_id: int) -> list[dict]:
 
 def merge_source(db, filepath: str) -> Optional[str]:
     """For a set's merge, the frame it was measured against: its middle
-    exposure (the frame whose camera look it borrows). None for any other file."""
+    exposure (the frame whose camera look it borrows); for a stitched sweep, its
+    middle frame. None for any other file."""
     with db._connect() as conn:
-        row = conn.execute("SELECT set_id FROM photo_set_members WHERE filepath = ? AND position < 0",
-                           (filepath,)).fetchone()
+        row = conn.execute(
+            """SELECT m.set_id, s.kind FROM photo_set_members m JOIN photo_sets s ON s.id = m.set_id
+               WHERE m.filepath = ? AND m.position < 0""", (filepath,)).fetchone()
     if row is None:
         return None
+    if row["kind"] != "exposure":
+        frames = bracket_frames(db, row["set_id"])
+        return frames[len(frames) // 2]["filepath"] if frames else None
     frames = [f for f in bracket_frames(db, row["set_id"]) if f["ev"] is not None]
     if not frames:
         return None

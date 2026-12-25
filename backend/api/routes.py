@@ -1026,6 +1026,32 @@ async def merge_photo_sets(req: MergeSetsRequest, request: Request):
     return {"job": job, "sets": len(ids)}
 
 
+class StitchSetsRequest(BaseModel):
+    set_ids: list[int] = []
+    folder: str = ""     # every pano set of this folder not stitched yet, when set_ids is empty
+
+
+@router.post("/catalog/sets/stitch")
+async def stitch_photo_sets(req: StitchSetsRequest, request: Request):
+    """Stitch pano sets into panoramas (catalog/pano_stitch.py), in the
+    background, one after another. Answers the job, asked about as a merge is."""
+    from catalog import pano_stitch
+    from catalog import sets as photo_sets
+
+    catalog = _get_catalog(request)
+    if not catalog.db.writable:
+        raise HTTPException(status_code=503, detail="The catalog cannot be written")
+    ids = list(dict.fromkeys(req.set_ids))
+    if not ids and req.folder:
+        found = await _run_blocking(photo_sets.sets_in_folder, catalog.db, req.folder)
+        stitched = {s["id"] for s in found.values() if s.get("merged")}
+        ids = sorted({s["id"] for s in found.values() if s["kind"] == "pano" and s["id"] not in stitched})
+    if not ids:
+        raise HTTPException(status_code=400, detail="No pano sets to stitch")
+    job = pano_stitch.start(catalog, ids, request.app.state.config.photo_extensions)
+    return {"job": job, "sets": len(ids)}
+
+
 @router.get("/catalog/sets/merge/{job_id}")
 async def merge_progress(job_id: str):
     from catalog import hdr_merge
