@@ -945,7 +945,44 @@ async def scan_sets(req: SetScanRequest, request: Request):
     catalog = _get_catalog(request)
     if not catalog.db.writable:
         return {"folder": req.folder, "read": 0, "sets": 0, "changed": False}
-    return await _run_blocking(photo_sets.scan_folder, catalog.db, catalog.library_root, req.folder)
+    overlap = _thumbnail_overlap(_get_cache(request), catalog.library_root)
+    return await _run_blocking(photo_sets.scan_folder, catalog.db, catalog.library_root, req.folder,
+                               None, overlap)
+
+
+# The long side two frames are matched at, to find sweeps.
+OVERLAP_SIZE = 800
+
+
+def _thumbnail_overlap(cache, library_root):
+    """How two frames overlap (catalog/sets.py overlap_of), matched on their
+    preview thumbnails brought to OVERLAP_SIZE: upright, made for culling
+    anyway, and with enough in them to match a sky or a road, which a 400 px
+    grid thumbnail is not. Each picture is read once per scan."""
+    import cv2
+    import numpy as np
+
+    from catalog import sets as photo_sets
+    from thumbnails.extract import get_thumbnail
+
+    pictures: dict = {}
+
+    def picture(filepath: str):
+        if filepath not in pictures:
+            data = get_thumbnail(Path(library_root) / filepath, cache, ThumbnailSize.PREVIEW)
+            img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE) if data else None
+            if img is not None and max(img.shape) > OVERLAP_SIZE:
+                f = OVERLAP_SIZE / max(img.shape)
+                img = cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_AREA)
+            pictures[filepath] = img
+        return pictures[filepath]
+
+    def overlap(first: str, second: str):
+        a, b = picture(first), picture(second)
+        if a is None or b is None:
+            return None, None
+        return photo_sets.overlap_of(a, b)
+    return overlap
 
 
 @router.get("/catalog/sets/{set_id}")

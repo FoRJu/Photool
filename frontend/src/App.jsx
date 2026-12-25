@@ -98,7 +98,8 @@ function SetBadge({ photo, open, onToggle, onCover, onBreak, onMerge }) {
   const s = photo.set;
   if (!s) return null;
   const kind = SET_KINDS[s.kind] || SET_KINDS.other;
-  const from = s.source === "hand" ? "grouped by hand" : "marked by the camera";
+  const from = s.source === "hand" ? "grouped by hand"
+    : s.kind === "pano" ? "found: frames at the same settings, each overlapping the one before" : "marked by the camera";
   if (!s.cover) {
     return (
       <div className="absolute top-7 left-1 flex items-center gap-1 z-[1]">
@@ -136,7 +137,7 @@ function SetBadge({ photo, open, onToggle, onCover, onBreak, onMerge }) {
       {open && onBreak && (
         <button onClick={(e) => { e.stopPropagation(); onBreak(s.id); }} data-testid="set-break"
           className="px-1 py-0.5 rounded bg-neutral-900/85 border border-neutral-600 text-neutral-300 text-[10px] leading-none hover:text-white"
-          title="Ungroup: these frames become photos of their own again. A camera's bracket stays ungrouped.">Ungroup</button>
+          title="Ungroup: these frames become photos of their own again. A set the camera marked, or a sweep that was found, stays ungrouped.">Ungroup</button>
       )}
     </div>
   );
