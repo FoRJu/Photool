@@ -94,8 +94,68 @@ const SET_KINDS = {
 
 // The badge on a set's tile: on the cover, how many frames and what kind,
 // and a click opens or closes the set; on an opened frame, what it varies by.
-function SetBadge({ photo, open, onToggle, onCover, onBreak, onMerge }) {
+// A stitched full circle drawn as a little planet (backend catalog/pano_stitch.py):
+// a preview redrawn as the sliders move, then the full one made in the background.
+function PlanetDialog({ set, onMake, onClose }) {
+  const [size, setSize] = useState(60);
+  const [turn, setTurn] = useState(0);
+  const [shown, setShown] = useState({ size: 60, turn: 0 });
+  const [failed, setFailed] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setShown({ size, turn }), 150);
+    return () => clearTimeout(t);
+  }, [size, turn]);
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  const src = `${API}/catalog/sets/${set.id}/planet-preview?size=${shown.size / 100}&turn=${shown.turn}`;
+  return (
+    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center" onClick={onClose} data-testid="planet-dialog">
+      <div className="bg-neutral-900 border border-neutral-700 rounded-lg p-4 flex flex-col gap-3 w-[min(92vw,560px)]"
+        onClick={(e) => e.stopPropagation()}>
+        <div className="text-sm text-neutral-100">Little planet</div>
+        <div className="relative aspect-square w-full bg-black rounded overflow-hidden">
+          <img src={src} alt="" data-testid="planet-preview" className="w-full h-full object-contain"
+            onLoad={() => setFailed("")}
+            onError={async () => {
+              try { const r = await fetch(src); const out = await r.json(); setFailed(out.detail || "No preview"); }
+              catch { setFailed("No preview"); }
+            }} />
+          {failed && <div className="absolute inset-0 flex items-center justify-center text-sm text-neutral-300 p-6 text-center">{failed}</div>}
+        </div>
+        <label className="flex items-center gap-3 text-xs text-neutral-300" title="How far out the horizon falls: a bigger planet shows more of the ground, less of the sky">
+          <span className="w-12">Size</span>
+          <input type="range" min={30} max={85} value={size} onChange={(e) => setSize(+e.target.value)} className="flex-1" data-testid="planet-size" />
+          <span className="w-10 text-right tabular-nums">{size}%</span>
+        </label>
+        <label className="flex items-center gap-3 text-xs text-neutral-300" title="Turns the planet: which part of the view is at the bottom">
+          <span className="w-12">Turn</span>
+          <input type="range" min={0} max={359} value={turn} onChange={(e) => setTurn(+e.target.value)} className="flex-1" data-testid="planet-turn" />
+          <span className="w-10 text-right tabular-nums">{turn}°</span>
+        </label>
+        <div className="text-[11px] text-neutral-500">The ground under your feet and the sky overhead were not shot: the lowest ground meets in the middle and the highest sky reaches the corners.</div>
+        <div className="flex justify-end gap-2">
+          <button onClick={onClose} className="px-3 py-1 rounded text-xs text-neutral-300 hover:text-white">Cancel</button>
+          <button onClick={() => onMake(set.id, size / 100, turn)} disabled={!!failed} data-testid="planet-make"
+            className="px-3 py-1 rounded text-xs bg-indigo-700 text-white hover:bg-indigo-600 disabled:opacity-50">Make planet</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// What a sweep can be laid on (backend adjust/pano.py PROJECTIONS).
+const PROJECTIONS = [
+  { id: "spherical", label: "Spherical", hint: "Any sweep: a full circle, several rows. Lines bend a little away from the middle." },
+  { id: "cylindrical", label: "Cylindrical", hint: "Upright lines stay straight; a tall sweep stretches at the top and bottom." },
+  { id: "flat", label: "Flat", hint: "Every straight line stays straight, the edges stretch. Only for a sweep up to 120° across." },
+];
+
+function SetBadge({ photo, open, onToggle, onCover, onBreak, onMerge, onPlanet }) {
   const s = photo.set;
+  const [choosing, setChoosing] = useState(false);
   if (!s) return null;
   const kind = SET_KINDS[s.kind] || SET_KINDS.other;
   const from = s.source === "hand" ? "grouped by hand"
@@ -128,11 +188,29 @@ function SetBadge({ photo, open, onToggle, onCover, onBreak, onMerge }) {
           {s.merged ? "Merge again" : "Merge HDR"}</button>
       )}
       {s.kind === "pano" && onMerge && (
-        <button onClick={(e) => { e.stopPropagation(); onMerge(s.id, "stitch"); }} data-testid="set-stitch"
+        <div className="relative" onMouseLeave={() => setChoosing(false)}>
+          <button onClick={(e) => { e.stopPropagation(); setChoosing((c) => !c); }} data-testid="set-stitch"
+            className={`px-1 py-0.5 rounded bg-neutral-900/85 border border-indigo-500/60 text-indigo-100 text-[10px] leading-none ${choosing ? "" : "opacity-0 group-hover:opacity-100"}`}
+            title={s.merged ? "Stitch these frames again, replacing the panorama shown: pick how it is laid out"
+              : "Stitch these frames into one panorama: saved beside them as a TIFF, shown on this tile. About a minute for twenty frames. Pick how it is laid out."}>
+            {s.merged ? "Stitch again ▾" : "Stitch pano ▾"}</button>
+          {choosing && (
+            <div className="absolute left-0 top-full mt-0.5 flex flex-col rounded border border-indigo-500/60 bg-neutral-950/95 shadow-lg z-10 min-w-[7rem]"
+              data-testid="stitch-projections">
+              {PROJECTIONS.map((p) => (
+                <button key={p.id} data-testid={`stitch-${p.id}`} title={p.hint}
+                  onClick={(e) => { e.stopPropagation(); setChoosing(false); onMerge(s.id, "stitch", { projection: p.id }); }}
+                  className="px-2 py-1 text-left text-[11px] text-indigo-100 hover:bg-indigo-800/70 whitespace-nowrap">{p.label}</button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      {s.planet && onPlanet && (
+        <button onClick={(e) => { e.stopPropagation(); onPlanet(s); }} data-testid="set-planet"
           className="px-1 py-0.5 rounded bg-neutral-900/85 border border-indigo-500/60 text-indigo-100 text-[10px] leading-none opacity-0 group-hover:opacity-100"
-          title={s.merged ? "Stitch these frames again, replacing the panorama shown"
-            : "Stitch these frames into one panorama: saved beside them as a TIFF, shown on this tile. About a minute for twenty frames."}>
-          {s.merged ? "Stitch again" : "Stitch pano"}</button>
+          title="Draw this full circle as a little planet: the ground seen from above, the sky around it. Saved beside the set as a photo of its own.">
+          Little planet…</button>
       )}
       {open && onBreak && (
         <button onClick={(e) => { e.stopPropagation(); onBreak(s.id); }} data-testid="set-break"
@@ -1180,9 +1258,10 @@ function FolderActions({ onEditRestored, count, tags, busy, message, onAddToBask
         {onMergeAll && (merging || unmerged > 0) && (
           <button onClick={() => !merging && onMergeAll()} disabled={!!merging} data-testid="merge-all"
             className="px-2.5 py-1 rounded bg-indigo-900/60 text-indigo-100 hover:bg-indigo-800 disabled:opacity-80 transition-colors"
-            title={merging ? `${merging.what === "stitch" ? "Stitching" : "Merging"}: ${merging.step || "starting"}`
+            title={merging ? `${merging.what === "stitch" ? "Stitching" : merging.what === "planet" ? "Little planet" : "Merging"}: ${merging.step || "starting"}`
               : `Merge each of the ${unmerged} exposure bracket${unmerged === 1 ? "" : "s"} in this folder into one HDR photo. The frames stay as they are; each merge is saved beside them as a TIFF and shown on its set's tile.`}>
-            {merging ? `${merging.what === "stitch" ? "⇔ Stitching" : "± Merging"} ${Math.min(merging.done + 1, merging.total)} of ${merging.total}…`
+            {merging ? (merging.what === "planet" ? `◍ ${merging.step || "Drawing the planet"}…`
+              : `${merging.what === "stitch" ? "⇔ Stitching" : "± Merging"} ${Math.min(merging.done + 1, merging.total)} of ${merging.total}…`)
               : `± Merge ${unmerged} HDR`}
           </button>
         )}
@@ -1483,7 +1562,7 @@ function TagChips({ tags, max = 2, size = "text-[9px]" }) {
 // ── Image Grid (lazy loading) ───────────────────────────────────────
 
 function ImageGrid({ photos, folderPath, onSelect, onRate, basketSet, onToggleBasket, burstSizes, hintByPath, proposalByPath = null, onDevelop, onVersions = null, cellSize = THUMB_SIZES.M, selected = null, selecting = false, onPick = null,
-  expandedSets = null, onToggleSet = null, onSetCover = null, onBreakSet = null, onMergeSet = null }) {
+  expandedSets = null, onToggleSet = null, onSetCover = null, onBreakSet = null, onMergeSet = null, onPlanetSet = null }) {
   // Prefetch grid thumbnails for next batch as user scrolls
   const prefetchedRef = useRef(new Set());
   
@@ -1579,7 +1658,7 @@ function ImageGrid({ photos, folderPath, onSelect, onRate, basketSet, onToggleBa
           )}
 
           <SetBadge photo={photo} open={!!photo.set && !!expandedSets?.has(photo.set.id)}
-            onToggle={onToggleSet} onCover={onSetCover} onBreak={onBreakSet} onMerge={onMergeSet} />
+            onToggle={onToggleSet} onCover={onSetCover} onBreak={onBreakSet} onMerge={onMergeSet} onPlanet={onPlanetSet} />
 
           {isPicked && <div className="absolute inset-0 bg-sky-400/15 pointer-events-none" />}
           {onPick && (
@@ -5323,14 +5402,15 @@ function PhotoolApp({ access }) {
   // is done, then the folder is read again to show each merge on its tile.
   const [mergeJob, setMergeJob] = useState(null);
   const [mergeMessage, setMergeMessage] = useState("");
-  const startMerge = useCallback(async (body, what = "merge") => {
+  const [planetOf, setPlanetOf] = useState(null);
+  const startMerge = useCallback(async (body, what = "merge", url = null) => {
     setMergeMessage("");
     try {
-      const res = await fetch(`${API}/catalog/sets/${what}`, {
+      const res = await fetch(url || `${API}/catalog/sets/${what}`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
       });
       const out = await res.json();
-      if (!res.ok) { setMergeMessage(out.detail || (what === "stitch" ? "Not stitched" : "Not merged")); return; }
+      if (!res.ok) { setMergeMessage(out.detail || (what === "stitch" ? "Not stitched" : what === "planet" ? "No planet made" : "Not merged")); return; }
       setMergeJob({ id: out.job, what, total: out.sets, done: 0, failed: 0, step: "" });
     } catch { setMergeMessage("The backend is not reachable"); }
   }, []);
@@ -5341,6 +5421,12 @@ function PhotoolApp({ access }) {
       try {
         const state = await fetch(`${API}/catalog/sets/merge/${mergeJob.id}`).then((r) => r.json());
         if (stop) return;
+        if (state.status === "done" && mergeJob.what === "planet") {
+          setMergeJob(null);
+          setMergeMessage(state.failed ? `No planet made: ${state.errors?.[0]?.error || ""}` : "Little planet made, beside its set");
+          reloadSets();
+          return;
+        }
         if (state.status === "done") {
           const stitch = mergeJob.what === "stitch";
           setMergeJob(null);
@@ -5892,6 +5978,10 @@ function PhotoolApp({ access }) {
         <Slideshow photos={slideshow.photos} start={slideshow.start} title={slideshow.title}
           onClose={() => setSlideshow(null)} />
       )}
+      {planetOf && (
+        <PlanetDialog set={planetOf} onClose={() => setPlanetOf(null)}
+          onMake={(id, size, turn) => { setPlanetOf(null); startMerge({ size, turn }, "planet", `${API}/catalog/sets/${id}/planet`); }} />
+      )}
       {versionsOf && (
         <VersionsSheet photo={versionsOf} onClose={() => setVersionsOf(null)}
           onOpen={(filepath, version) => { setVersionsOf(null); openCopy(filepath, version); }}
@@ -6296,7 +6386,8 @@ function PhotoolApp({ access }) {
                     proposalByPath={proposals}
                     selected={picked} selecting={picking} onPick={pickPhoto}
                     expandedSets={expandedSets} onToggleSet={toggleSet} onSetCover={coverSet} onBreakSet={breakSet}
-                    onMergeSet={mergeJob ? null : (id, what) => startMerge({ set_ids: [id] }, what)} />
+                    onMergeSet={mergeJob ? null : (id, what, extra) => startMerge({ set_ids: [id], ...(extra || {}) }, what)}
+                    onPlanetSet={mergeJob ? null : setPlanetOf} />
                 )}
               </>
             )}

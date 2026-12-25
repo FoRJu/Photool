@@ -222,15 +222,22 @@ def adopt(catalog, set_id: int, rel: str, folder: str, frame: str, extensions: l
     """File ``rel``, just written, in the catalog as the merge of set
     ``set_id``, with the stars, flag, label and tags of its frame ``frame``."""
     from catalog import sets
-    from thumbnails.extract import get_exif_summary
 
     # Joined to its set before it is indexed: a thumbnail made the moment it is
     # in the catalog must already know it is a merge, to draw it with its look.
     sets.attach_merge(catalog.db, set_id, rel)
+    file_beside(catalog, rel, folder, frame, extensions)
+
+
+def file_beside(catalog, rel: str, folder: str, frame: str, extensions: list[str]) -> None:
+    """Index ``rel``, just written in ``folder``, with the stars, flag, label
+    and tags of the frame ``frame``."""
+    from thumbnails.extract import get_exif_summary
+
     catalog.index_folder(folder, extensions, exif_extractor=get_exif_summary)
     if catalog.db.get_photo(rel) is None:
-        raise RuntimeError("The merge was written but could not be added to the library")
-    # The set's marks, which every frame carries, onto the merge too.
+        raise RuntimeError("The file was written but could not be added to the library")
+    # The set's marks, which every frame carries, onto it too.
     ref_rec = catalog.db.get_photo(frame)
     if ref_rec is not None:
         catalog.db.set_rating(rel, ref_rec.rating)
