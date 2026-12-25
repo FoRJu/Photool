@@ -209,7 +209,7 @@ async def lifespan(app: FastAPI):
             rel = source.relative_to(Path(config.library_root)).as_posix()
         except ValueError:
             return None
-        if not rel.lower().endswith(sets.MERGE_SUFFIXES):
+        if not rel.lower().endswith(sets.LOOK_SUFFIXES):
             return None
         found = sets.merge_source(db, rel)
         return Path(config.library_root) / found if found else None

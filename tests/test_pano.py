@@ -238,10 +238,12 @@ class TestStitchSet:
         rgb = (np.random.default_rng(2).random((60, 200, 3))).astype(np.float32)
         seen = {}
 
-        def fake_stitch(paths, evs, crop=True, progress=None):
+        def fake_stitch(paths, evs, projection="spherical", crop=True, progress=None):
             seen["paths"] = [p.name for p in paths]
             return {"rgb": rgb.copy(), "used": list(range(len(paths) - 1)), "dropped": [len(paths) - 1],
-                    "size": (200, 60), "crop": (0, 0, 200, 60), "lens": False, "shrink": 1.0}
+                    "size": (200, 60), "crop": (0, 0, 200, 60), "lens": False, "shrink": 1.0,
+                    "geometry": {"projection": projection, "scale": 100.0, "origin": [-100, 50],
+                                 "size": [200, 60], "crop": [0, 0, 200, 60]}}
         monkeypatch.setattr(pano, "stitch", fake_stitch)
         monkeypatch.setattr(hdr_merge, "copy_metadata", lambda src, dst: None)
         monkeypatch.setattr(sets, "exposure_value", lambda entry: None)
@@ -257,3 +259,215 @@ class TestStitchSet:
             assert (Path(cat.library_root) / STITCHED).exists()
             assert sets.get_set(cat.db, set_id)["merged"] == STITCHED
             assert cat.db.get_photo(STITCHED).rating == 3
+
+
+
+# ── Projections ──────────────────────────────────────────────────────
+
+class TestProjections:
+    def test_laid_flat_straight_lines_stay_straight(self):
+        paths, full, small = _sweep([-30, 0, 30])
+        out = _stitch(paths, full, small, projection="flat")
+        assert out["geometry"]["projection"] == "flat"
+        assert (out["rgb"].max(axis=2) > 0).all()
+
+    def test_a_cylinder_and_a_sphere_both_hold_a_wide_sweep(self):
+        paths, full, small = _sweep([-60, -30, 0, 30, 60])
+        for name in ("cylindrical", "spherical"):
+            out = _stitch(paths, full, small, projection=name)
+            assert out["geometry"]["projection"] == name and out["rgb"].shape[1] > 2.5 * 480
+
+    def test_too_wide_a_sweep_is_not_laid_flat(self):
+        paths, full, small = _sweep([-60, -30, 0, 30, 60])   # about 185 degrees
+        with pytest.raises(ValueError, match="too wide to lay flat"):
+            _stitch(paths, full, small, projection="flat")
+
+    def test_the_geometry_says_where_the_picture_lies(self):
+        paths, full, small = _sweep([-30, 0, 30])
+        out = _stitch(paths, full, small, crop=False)
+        g = out["geometry"]
+        import json
+
+        assert json.loads(json.dumps(g)) == g                # kept in the catalog as it is
+        assert g["size"] == [out["rgb"].shape[1], out["rgb"].shape[0]]
+        # On a sphere, about 125 degrees (a 65-degree frame turned 30 each way).
+        assert np.degrees(g["size"][0] / g["scale"]) == pytest.approx(125, abs=12)
+        assert not pano.closes_circle(g)
+
+
+# ── Little planets ───────────────────────────────────────────────────
+
+def _circle(width=720, scale=None, top=60.0, bottom=120.0):
+    """A full circle's geometry and picture: each column its longitude (red,
+    0-1 round the circle), each row the angle it looks from straight up
+    (green, in degrees / 180), seen from ``top`` to ``bottom`` degrees."""
+    scale = scale or width / (2 * np.pi)
+    y0 = round(np.radians(top) * scale)
+    height = round(np.radians(bottom) * scale) - y0
+    geometry = {"projection": "spherical", "scale": scale, "origin": [-width // 2, y0],
+                "size": [width, height], "crop": [0, 0, width, height]}
+    cols = (np.arange(width, dtype=np.float32) + 0.5) / width
+    rows = np.degrees((np.arange(height, dtype=np.float32) + 0.5 + y0) / scale) / 180
+    img = np.zeros((height, width, 3), np.float32)
+    img[..., 0] = cols[None, :]
+    img[..., 1] = rows[:, None]
+    return img, geometry
+
+
+class TestPlanet:
+    def test_a_full_circle_on_a_sphere_makes_a_planet(self):
+        _, g = _circle()
+        assert pano.closes_circle(g)
+
+    def test_not_a_full_circle(self):
+        _, g = _circle()
+        g["size"][0] = g["crop"][2] = round(g["size"][0] * 0.8)
+        assert not pano.closes_circle(g)
+
+    def test_not_laid_on_a_sphere(self):
+        _, g = _circle()
+        assert not pano.closes_circle(dict(g, projection="cylindrical"))
+
+    def test_not_taking_in_the_horizon(self):
+        _, g = _circle(top=30, bottom=80)
+        assert not pano.closes_circle(g)
+
+    def test_the_ground_in_the_middle_and_the_sky_to_the_corners(self):
+        img, g = _circle()
+        out = pano.planet(img, g, side=301)
+        centre, corner = out[150, 150, 1] * 180, out[0, 0, 1] * 180
+        assert centre == pytest.approx(120, abs=1.5)      # the lowest ground shot
+        assert corner == pytest.approx(60, abs=1.5)       # the highest sky shot
+
+    def test_the_horizon_falls_at_the_size_asked(self):
+        img, g = _circle()
+        for size in (0.45, 0.6, 0.75):
+            out = pano.planet(img, g, size=size, side=401)
+            radius = round(size * 200)
+            assert out[200 + radius, 200, 1] * 180 == pytest.approx(90, abs=1.5)
+
+    def test_the_middle_of_the_panorama_is_at_the_bottom(self):
+        img, g = _circle()
+        out = pano.planet(img, g, side=301)
+        assert out[290, 150, 0] == pytest.approx(0.5, abs=0.01)
+
+    def test_a_turn_turns_it(self):
+        img, g = _circle()
+        out = pano.planet(img, g, turn=90, side=301)
+        assert out[290, 150, 0] == pytest.approx(0.75, abs=0.01)
+
+    def test_drawn_from_a_smaller_copy_alike(self):
+        import cv2
+
+        img, g = _circle(width=1440)
+        small = cv2.resize(img, (img.shape[1] // 4, img.shape[0] // 4), interpolation=cv2.INTER_AREA)
+        a = pano.planet(img, g, side=201)
+        b = pano.planet(small, g, side=201)
+        assert np.abs(a[..., 1] - b[..., 1]).mean() < 0.01
+
+    def test_its_size_follows_the_detail_of_the_panorama(self, monkeypatch):
+        img, g = _circle(width=720)
+        assert pano.planet(img, g, size=0.6).shape[:2] == (round(720 / (np.pi * 0.6)),) * 2
+        monkeypatch.setattr(pano, "PLANET_MAX", 100)
+        assert pano.planet(img, g).shape[:2] == (100, 100)
+
+    def test_a_panorama_that_is_not_a_circle_is_refused(self):
+        img, g = _circle()
+        with pytest.raises(ValueError):
+            pano.planet(img, dict(g, projection="flat"))
+
+    def test_little_ground_shot_still_fills_the_middle(self):
+        # Shot from 30 degrees above the horizon to 5 below: the power curve.
+        img, g = _circle(top=60, bottom=95)
+        out = pano.planet(img, g, size=0.6, side=301)
+        assert out[150, 150, 1] * 180 == pytest.approx(95, abs=1.5)
+        assert out[150 + 90, 150, 1] * 180 == pytest.approx(90, abs=1.5)
+
+
+class TestPlanetInTheLibrary:
+    def _stitched(self, tmp, geometry):
+        cat, set_id = _pano_set(tmp)
+        (Path(cat.library_root) / STITCHED).write_bytes(b"x")
+        cat.db.upsert_photo(PhotoRecord(filepath=STITCHED, filename="F0-PANO.tif", folder=FOLDER,
+                                        extension=".tif", file_size=1, camera="GR II"))
+        sets.attach_merge(cat.db, set_id, STITCHED)
+        sets.set_geometry(cat.db, set_id, geometry)
+        return cat, set_id
+
+    def test_a_full_circle_offers_a_planet(self):
+        with tempfile.TemporaryDirectory() as d:
+            cat, _ = self._stitched(Path(d), _circle()[1])
+            info = sets.sets_in_folder(cat.db, FOLDER)
+            assert info[STITCHED]["planet"] and not info[f"{FOLDER}/F1.CR3"]["planet"]
+
+    def test_the_badge_says_how_it_was_laid_out(self):
+        with tempfile.TemporaryDirectory() as d:
+            g = dict(_circle()[1], projection="flat")
+            cat, _ = self._stitched(Path(d), g)
+            info = sets.sets_in_folder(cat.db, FOLDER)[STITCHED]
+            assert info["value"] == "stitched flat" and not info["planet"]
+
+    def test_the_planet_takes_the_look_of_the_middle_frame(self):
+        with tempfile.TemporaryDirectory() as d:
+            cat, _ = self._stitched(Path(d), _circle()[1])
+            assert sets.merge_source(cat.db, f"{FOLDER}/F0-PLANET.tif") == f"{FOLDER}/F2.CR3"
+
+    def test_a_scan_does_not_take_the_planet_for_a_frame(self):
+        with tempfile.TemporaryDirectory() as d:
+            cat, _ = self._stitched(Path(d), _circle()[1])
+            planet = f"{FOLDER}/F0-PLANET.tif"
+            cat.db.upsert_photo(PhotoRecord(filepath=planet, filename="F0-PLANET.tif", folder=FOLDER,
+                                            extension=".tif", file_size=1, camera="GR II"))
+            assert planet in sets._merges(cat.db, FOLDER)
+
+    def test_a_planet_is_drawn_and_filed_beside_the_set(self, monkeypatch):
+        img, g = _circle()
+        from export import scans
+
+        monkeypatch.setattr(scans, "read_linear", lambda path, max_resolution=0: img.copy())
+        monkeypatch.setattr(hdr_merge, "copy_metadata", lambda src, dst: None)
+        with tempfile.TemporaryDirectory() as d:
+            cat, set_id = self._stitched(Path(d), g)
+            cat.db.set_rating(f"{FOLDER}/F2.CR3", 4)
+            out = pano_stitch.planet_set(cat, set_id, [".cr3", ".tif"], size=0.6)
+            planet = f"{FOLDER}/F0-PLANET.tif"
+            assert out["filepath"] == planet and out["size"][0] == out["size"][1]
+            assert (Path(cat.library_root) / planet).exists()
+            assert cat.db.get_photo(planet).rating == 4
+            assert planet not in sets.sets_in_folder(cat.db, FOLDER)     # a photo of its own
+
+    def test_no_planet_from_a_sweep_that_is_not_a_circle(self):
+        with tempfile.TemporaryDirectory() as d:
+            g = _circle()[1]
+            g["size"][0] = g["crop"][2] = 300
+            cat, set_id = self._stitched(Path(d), g)
+            with pytest.raises(ValueError, match="full circle"):
+                pano_stitch.planet_set(cat, set_id, [".cr3", ".tif"])
+
+    def test_no_planet_before_the_sweep_is_stitched(self):
+        with tempfile.TemporaryDirectory() as d:
+            cat, set_id = _pano_set(Path(d))
+            with pytest.raises(ValueError, match="Stitch"):
+                pano_stitch.planet_set(cat, set_id, [".cr3", ".tif"])
+
+    def test_the_stitch_keeps_its_projection_and_geometry(self, monkeypatch):
+        rgb = np.random.default_rng(2).random((60, 200, 3)).astype(np.float32)
+        seen = {}
+
+        def fake_stitch(paths, evs, projection="spherical", crop=True, progress=None):
+            seen["projection"] = projection
+            return {"rgb": rgb.copy(), "used": list(range(len(paths))), "dropped": [], "size": (200, 60),
+                    "crop": (0, 0, 200, 60), "lens": False, "shrink": 1.0,
+                    "geometry": dict(_circle()[1], projection=projection)}
+        monkeypatch.setattr(pano, "stitch", fake_stitch)
+        monkeypatch.setattr(hdr_merge, "copy_metadata", lambda src, dst: None)
+        monkeypatch.setattr(sets, "exposure_value", lambda entry: None)
+        import thumbnails.extract as extract
+        monkeypatch.setattr(extract, "_batch_extract_exif", lambda paths, tags: {})
+        with tempfile.TemporaryDirectory() as d:
+            cat, set_id = _pano_set(Path(d))
+            out = pano_stitch.stitch_set(cat, set_id, [".cr3", ".tif"], projection="cylindrical")
+            assert seen["projection"] == "cylindrical" and not out["planet"]
+            assert sets.geometry_of(cat.db, set_id)["projection"] == "cylindrical"
+            with pytest.raises(ValueError, match="projection"):
+                pano_stitch.stitch_set(cat, set_id, [".cr3", ".tif"], projection="fisheye")

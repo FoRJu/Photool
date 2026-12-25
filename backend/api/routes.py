@@ -1066,6 +1066,18 @@ async def merge_photo_sets(req: MergeSetsRequest, request: Request):
 class StitchSetsRequest(BaseModel):
     set_ids: list[int] = []
     folder: str = ""     # every pano set of this folder not stitched yet, when set_ids is empty
+    projection: str = "spherical"     # adjust/pano.py PROJECTIONS
+
+
+class PlanetRequest(BaseModel):
+    size: float = 0.6    # where the horizon falls, a share of the half-width
+    turn: float = 0.0    # degrees; at 0 the middle of the panorama is at the bottom
+
+
+def _planet_settings(size: float, turn: float) -> tuple[float, float]:
+    if not 0.2 <= size <= 0.9:
+        raise HTTPException(status_code=400, detail="The planet's size is a share from 0.2 to 0.9")
+    return size, turn % 360
 
 
 @router.post("/catalog/sets/stitch")
@@ -1085,8 +1097,46 @@ async def stitch_photo_sets(req: StitchSetsRequest, request: Request):
         ids = sorted({s["id"] for s in found.values() if s["kind"] == "pano" and s["id"] not in stitched})
     if not ids:
         raise HTTPException(status_code=400, detail="No pano sets to stitch")
-    job = pano_stitch.start(catalog, ids, request.app.state.config.photo_extensions)
+    from adjust.pano import PROJECTIONS
+
+    if req.projection not in PROJECTIONS:
+        raise HTTPException(status_code=400, detail=f"No such projection: {req.projection}")
+    job = pano_stitch.start(catalog, ids, request.app.state.config.photo_extensions,
+                            projection=req.projection)
     return {"job": job, "sets": len(ids)}
+
+
+@router.post("/catalog/sets/{set_id}/planet")
+async def make_planet(set_id: int, req: PlanetRequest, request: Request):
+    """Draw a stitched full circle as a little planet, saved beside its set
+    (catalog/pano_stitch.py), in the background. Answers the job, asked about
+    as a merge is."""
+    from catalog import pano_stitch
+
+    catalog = _get_catalog(request)
+    if not catalog.db.writable:
+        raise HTTPException(status_code=503, detail="The catalog cannot be written")
+    size, turn = _planet_settings(req.size, req.turn)
+    try:
+        await _run_blocking(pano_stitch._planet_source, catalog, set_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    job = pano_stitch.start_planet(catalog, set_id, request.app.state.config.photo_extensions, size, turn)
+    return {"job": job, "sets": 1}
+
+
+@router.get("/catalog/sets/{set_id}/planet-preview")
+async def planet_preview(set_id: int, request: Request, size: float = 0.6, turn: float = 0.0):
+    """A quick JPEG of the little planet at ``size`` and ``turn``."""
+    from catalog import pano_stitch
+
+    size, turn = _planet_settings(size, turn)
+    try:
+        jpeg = await _run_blocking(pano_stitch.planet_preview, _get_catalog(request), set_id,
+                                   _get_cache(request), size, turn)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return Response(content=jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/catalog/sets/merge/{job_id}")

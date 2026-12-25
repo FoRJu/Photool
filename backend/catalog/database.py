@@ -671,6 +671,9 @@ _MIGRATIONS = [
         read_at TEXT DEFAULT '',
         PRIMARY KEY (first, second)
     )""",
+    # Where a stitched panorama lies on its projection (adjust/pano.py stitch's
+    # geometry, as JSON): what drawing it as a little planet needs.
+    "ALTER TABLE photo_sets ADD COLUMN geometry TEXT",
 ]
 
 

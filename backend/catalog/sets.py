@@ -487,7 +487,8 @@ def _merges(db, folder: str) -> set[str]:
         rows = conn.execute(
             """SELECT p.filepath FROM photos p LEFT JOIN photo_set_members m ON m.filepath = p.filepath
                WHERE p.folder = ? AND (m.position < 0 OR LOWER(p.filename) LIKE '%-hdr.tif'
-                                       OR LOWER(p.filename) LIKE '%-pano.tif')""",
+                                       OR LOWER(p.filename) LIKE '%-pano.tif'
+                                       OR LOWER(p.filename) LIKE '%-planet.tif')""",
             (folder,)).fetchall()
     return {r[0] for r in rows}
 
@@ -666,7 +667,7 @@ def sets_in_folder(db, folder: str) -> dict[str, dict]:
     file answers for it too, since the grid may be showing either."""
     with db._connect() as conn:
         rows = conn.execute(
-            """SELECT p2.filepath, m.filepath AS member, m.position, s.id, s.kind, s.source, s.cover,
+            """SELECT p2.filepath, m.filepath AS member, m.position, s.id, s.kind, s.source, s.cover, s.geometry,
                       (SELECT COUNT(*) FROM photo_set_members c WHERE c.set_id = s.id AND c.position >= 0) AS size,
                       b.value
                FROM photo_sets s JOIN photo_set_members m ON m.set_id = s.id
@@ -674,12 +675,29 @@ def sets_in_folder(db, folder: str) -> dict[str, dict]:
                JOIN photos p2 ON p2.folder = p.folder AND p2.base_name = p.base_name
                LEFT JOIN bracket_marks b ON b.filepath = m.filepath
                WHERE s.folder = ?""", (folder,)).fetchall()
+    import json
+
     out = {}
+    shapes: dict[int, tuple[str, bool]] = {}
     for r in rows:
+        if r["id"] not in shapes:
+            projection, planet = "", False
+            if r["geometry"]:
+                try:
+                    from adjust.pano import closes_circle
+
+                    geometry = json.loads(r["geometry"])
+                    projection, planet = geometry.get("projection", ""), closes_circle(geometry)
+                except (ValueError, KeyError, TypeError):
+                    pass
+            shapes[r["id"]] = (projection, planet)
+        projection, planet = shapes[r["id"]]
+        merged = r["position"] < 0
         out[r["filepath"]] = {
             "id": r["id"], "kind": r["kind"], "source": r["source"], "size": r["size"],
             "cover": r["member"] == r["cover"], "position": r["position"],
-            "value": _value(r["value"], r["position"], r["kind"]), "merged": r["position"] < 0,
+            "value": _value(r["value"], r["position"], r["kind"], projection), "merged": merged,
+            "planet": merged and planet,
         }
     return out
 
@@ -741,12 +759,46 @@ MERGED = -1
 # The endings of the files a set is merged or stitched into (catalog/hdr_merge.py,
 # catalog/pano_stitch.py), in lower case.
 MERGE_SUFFIXES = ("-hdr.tif", "-pano.tif")
+# A little planet drawn from a stitched sweep (catalog/pano_stitch.py): a photo
+# of its own beside the set, named for its panorama, whose look it takes.
+PLANET_SUFFIX = "-planet.tif"
+LOOK_SUFFIXES = MERGE_SUFFIXES + (PLANET_SUFFIX,)
 
 
-def _value(value: Optional[str], position: int, kind: str = "") -> str:
+def _value(value: Optional[str], position: int, kind: str = "", projection: str = "") -> str:
     if position < 0:
-        return "stitched" if kind == "pano" else "HDR"
+        if kind != "pano":
+            return "HDR"
+        return f"stitched {projection}" if projection and projection != "spherical" else "stitched"
     return value or ""
+
+
+def set_geometry(db, set_id: int, geometry: Optional[dict]) -> None:
+    """Keep where set ``set_id``'s panorama lies on its projection."""
+    import json
+
+    with db._connect() as conn:
+        conn.execute("UPDATE photo_sets SET geometry = ? WHERE id = ?",
+                     (json.dumps(geometry) if geometry else None, set_id))
+
+
+def geometry_of(db, set_id: int) -> Optional[dict]:
+    import json
+
+    with db._connect() as conn:
+        row = conn.execute("SELECT geometry FROM photo_sets WHERE id = ?", (set_id,)).fetchone()
+    try:
+        return json.loads(row[0]) if row and row[0] else None
+    except ValueError:
+        return None
+
+
+def merge_of(db, set_id: int) -> Optional[str]:
+    """Set ``set_id``'s merge or panorama, None before it is made."""
+    with db._connect() as conn:
+        row = conn.execute("SELECT filepath FROM photo_set_members WHERE set_id = ? AND position < 0",
+                           (set_id,)).fetchone()
+    return row[0] if row else None
 
 
 def attach_merge(db, set_id: int, filepath: str) -> None:
@@ -774,7 +826,10 @@ def bracket_frames(db, set_id: int) -> list[dict]:
 def merge_source(db, filepath: str) -> Optional[str]:
     """For a set's merge, the frame it was measured against: its middle
     exposure (the frame whose camera look it borrows); for a stitched sweep, its
-    middle frame. None for any other file."""
+    middle frame, and for a little planet, its panorama's. None for any other
+    file."""
+    if filepath.lower().endswith(PLANET_SUFFIX):
+        filepath = filepath[:-len(PLANET_SUFFIX)] + "-PANO.tif"
     with db._connect() as conn:
         row = conn.execute(
             """SELECT m.set_id, s.kind FROM photo_set_members m JOIN photo_sets s ON s.id = m.set_id

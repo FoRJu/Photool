@@ -2018,7 +2018,7 @@ def camera_look_for(source: Path, rgb, relearn: bool = False):
         # vignetting correction: each frame was corrected before it was laid in.
         base = merge_source_of(source)
         look = camera_look_for(base, rgb, relearn) if base is not None else None
-        if look is not None and source.name.lower().endswith("-pano.tif") and any(look.vignette):
+        if look is not None and source.name.lower().endswith(("-pano.tif", "-planet.tif")) and any(look.vignette):
             import dataclasses
 
             look = dataclasses.replace(look, vignette=(0.0, 0.0))
