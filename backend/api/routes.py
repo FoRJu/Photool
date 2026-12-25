@@ -878,7 +878,13 @@ async def catalog_photos(
     hide_camera: list[str] = Query([]),
     sort: str = Query("capture_date"),
     desc: bool = Query(False),
+    sets: str = Query("fold", pattern="^(fold|all)$"),
 ):
+    """The grid's photos. A set (catalog/sets.py: a bracket, a panorama
+    sweep) is one row, its cover, unless ``sets=all``; every row in a set
+    carries ``set``: its id, kind, size and this frame's place in it."""
+    from catalog import sets as photo_sets
+
     catalog = _get_catalog(request)
     photos = catalog.get_photos_in_folder(
         folder_path,
@@ -893,6 +899,9 @@ async def catalog_photos(
         sort_by=sort,
         sort_desc=desc,
     )
+    in_sets = await _run_blocking(photo_sets.sets_in_folder, catalog.db, folder_path)
+    if sets == "fold":
+        photos = photo_sets.fold(photos, in_sets)
     tag_map = catalog.db.get_tags_for_filepaths([p.filepath for p in photos])
     # One query for the folder, so the grid can mark the edited frames without
     # asking about each one. The settings travel with the flag: the develop view
@@ -904,11 +913,101 @@ async def catalog_photos(
     negatives = await _run_blocking(catalog.negative_stamps)
     return {
         "photos": [
-            _photo_row(p, tag_map.get(p.filepath, []), edits.get(p.filepath, {}), p.filepath in edited,
-                       versions.get(p.filepath), negatives.get((p.folder, p.base_name), ""))
+            {**_photo_row(p, tag_map.get(p.filepath, []), edits.get(p.filepath, {}), p.filepath in edited,
+                          versions.get(p.filepath), negatives.get((p.folder, p.base_name), "")),
+             "set": in_sets.get(p.filepath)}
             for p in photos
         ],
     }
+
+
+# ── Sets: brackets and sweeps (catalog/sets.py) ──────────────────────
+
+class SetScanRequest(BaseModel):
+    folder: str
+
+
+class MakeSetRequest(BaseModel):
+    filepaths: list[str]
+    kind: str = "pano"
+
+
+class SetCoverRequest(BaseModel):
+    filepath: str
+
+
+@router.post("/catalog/sets/scan")
+async def scan_sets(req: SetScanRequest, request: Request):
+    """Find the camera's brackets in a folder: read the files not read yet
+    and group them. ``changed`` says whether the grid should ask again."""
+    from catalog import sets as photo_sets
+
+    catalog = _get_catalog(request)
+    if not catalog.db.writable:
+        return {"folder": req.folder, "read": 0, "sets": 0, "changed": False}
+    return await _run_blocking(photo_sets.scan_folder, catalog.db, catalog.library_root, req.folder)
+
+
+@router.get("/catalog/sets/{set_id}")
+async def get_photo_set(set_id: int, request: Request):
+    """One set, with its frames as the grid draws them, in shot order."""
+    from catalog import sets as photo_sets
+
+    catalog = _get_catalog(request)
+    found = await _run_blocking(photo_sets.get_set, catalog.db, set_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="No such set")
+    paths = [m["filepath"] for m in found["members"]]
+    records = [r for r in (catalog.get_photo(fp) for fp in paths) if r is not None]
+    in_sets = await _run_blocking(photo_sets.sets_in_folder, catalog.db, found["folder"])
+    tag_map = catalog.db.get_tags_for_filepaths(paths)
+    edits = await _run_blocking(catalog.photo_edits, found["folder"])
+    edited = await _run_blocking(catalog.edited_filepaths, found["folder"])
+    versions = await _run_blocking(catalog.version_info, paths)
+    found["photos"] = [
+        {**_photo_row(p, tag_map.get(p.filepath, []), edits.get(p.filepath, {}), p.filepath in edited,
+                      versions.get(p.filepath)),
+         "set": in_sets.get(p.filepath)}
+        for p in records
+    ]
+    return found
+
+
+@router.post("/catalog/sets")
+async def make_photo_set(req: MakeSetRequest, request: Request):
+    """Put frames together as one set by hand (a panorama sweep), in the order
+    given; the first is the cover."""
+    from catalog import sets as photo_sets
+
+    catalog = _get_catalog(request)
+    try:
+        made = await _run_blocking(photo_sets.make_set, catalog.db, req.filepaths, req.kind)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if made is None:
+        raise HTTPException(status_code=400, detail="A set needs at least two photos")
+    return made
+
+
+@router.delete("/catalog/sets/{set_id}")
+async def break_photo_set(set_id: int, request: Request):
+    """Break a set up: its frames are photos of their own again."""
+    from catalog import sets as photo_sets
+
+    catalog = _get_catalog(request)
+    if not await _run_blocking(photo_sets.break_set, catalog.db, set_id):
+        raise HTTPException(status_code=404, detail="No such set")
+    return {"broken": set_id}
+
+
+@router.put("/catalog/sets/{set_id}/cover")
+async def set_photo_set_cover(set_id: int, req: SetCoverRequest, request: Request):
+    from catalog import sets as photo_sets
+
+    catalog = _get_catalog(request)
+    if not await _run_blocking(photo_sets.set_cover, catalog.db, set_id, req.filepath):
+        raise HTTPException(status_code=404, detail="That photo is not in this set")
+    return {"id": set_id, "cover": req.filepath}
 
 
 def _photo_row(p, tags: list, edit: dict, edited: bool, versions: Optional[dict] = None,

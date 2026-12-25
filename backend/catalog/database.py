@@ -620,6 +620,44 @@ _MIGRATIONS = [
         filepath TEXT NOT NULL,
         PRIMARY KEY (owner, collection, filepath)
     )""",
+    # Sets (catalog/sets.py): frames that are one photograph in the making, a
+    # bracket or a panorama sweep, drawn as one tile and culled as one.
+    # bracket_marks is what each file's maker notes say about the bracket it
+    # was shot in, read once at the size the file had ("" kind: none).
+    """CREATE TABLE IF NOT EXISTS bracket_marks (
+        filepath TEXT PRIMARY KEY,
+        source_size INTEGER NOT NULL DEFAULT 0,
+        kind TEXT NOT NULL DEFAULT '',
+        value TEXT NOT NULL DEFAULT '',
+        mark_key TEXT NOT NULL DEFAULT '',
+        shot INTEGER,
+        ev REAL,
+        shot_time REAL,
+        read_at TEXT DEFAULT ''
+    )""",
+    # Frames the person took out of a camera's set, so finding the folder's
+    # sets again does not put them back.
+    """CREATE TABLE IF NOT EXISTS bracket_marks_released (
+        filepath TEXT PRIMARY KEY
+    )""",
+    # source: 'camera' (found from the marks, found again on every scan) or
+    # 'hand' (made by the person, kept until they break it up).
+    """CREATE TABLE IF NOT EXISTS photo_sets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        folder TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'other',
+        source TEXT NOT NULL DEFAULT 'camera',
+        cover TEXT NOT NULL DEFAULT '',
+        created_at TEXT DEFAULT ''
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_photo_sets_folder ON photo_sets(folder)",
+    # A frame is in one set at most.
+    """CREATE TABLE IF NOT EXISTS photo_set_members (
+        filepath TEXT PRIMARY KEY,
+        set_id INTEGER NOT NULL,
+        position INTEGER NOT NULL DEFAULT 0
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_photo_set_members_set ON photo_set_members(set_id)",
 ]
 
 
