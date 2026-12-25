@@ -1000,6 +1000,42 @@ async def break_photo_set(set_id: int, request: Request):
     return {"broken": set_id}
 
 
+class MergeSetsRequest(BaseModel):
+    set_ids: list[int] = []
+    folder: str = ""     # every exposure set of this folder not merged yet, when set_ids is empty
+
+
+@router.post("/catalog/sets/merge")
+async def merge_photo_sets(req: MergeSetsRequest, request: Request):
+    """Merge exposure brackets into HDR photographs (catalog/hdr_merge.py), in
+    the background, one after another. Answers the job to ask about."""
+    from catalog import hdr_merge
+    from catalog import sets as photo_sets
+
+    catalog = _get_catalog(request)
+    if not catalog.db.writable:
+        raise HTTPException(status_code=503, detail="The catalog cannot be written")
+    ids = list(dict.fromkeys(req.set_ids))
+    if not ids and req.folder:
+        found = await _run_blocking(photo_sets.sets_in_folder, catalog.db, req.folder)
+        merged = {s["id"] for s in found.values() if s.get("merged")}
+        ids = sorted({s["id"] for s in found.values() if s["kind"] == "exposure" and s["id"] not in merged})
+    if not ids:
+        raise HTTPException(status_code=400, detail="No exposure sets to merge")
+    job = hdr_merge.start(catalog, ids, request.app.state.config.photo_extensions)
+    return {"job": job, "sets": len(ids)}
+
+
+@router.get("/catalog/sets/merge/{job_id}")
+async def merge_progress(job_id: str):
+    from catalog import hdr_merge
+
+    found = hdr_merge.progress(job_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="No such merge")
+    return found
+
+
 @router.put("/catalog/sets/{set_id}/cover")
 async def set_photo_set_cover(set_id: int, req: SetCoverRequest, request: Request):
     from catalog import sets as photo_sets

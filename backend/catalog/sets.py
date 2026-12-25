@@ -289,7 +289,11 @@ def scan_folder(db, library_root, folder: str, reader=None) -> dict:
         known.update(read)
 
     cameras = {r["filepath"]: r["camera"] for r in photos}
-    frames = [Frame(fp, t, m, cameras.get(fp, "")) for fp, (_, m, t) in known.items() if fp in cameras]
+    # A merge carries its frame's time but is no frame of a bracket: between
+    # the frames, it would break the run.
+    merges = _merges(db, folder)
+    frames = [Frame(fp, t, m, cameras.get(fp, "")) for fp, (_, m, t) in known.items()
+              if fp in cameras and fp not in merges]
     # A JPEG beside its RAW carries the same mark and the same moment; the grid
     # already shows the pair as one photo, so only one of them is grouped.
     frames = _one_per_pair(frames)
@@ -297,6 +301,16 @@ def scan_folder(db, library_root, folder: str, reader=None) -> dict:
     found = group(frames)
     changed = replace_camera_sets(db, folder, found)
     return {"folder": folder, "read": len(read), "sets": len(found), "changed": changed}
+
+
+def _merges(db, folder: str) -> set[str]:
+    """The files of ``folder`` that are some set's merge (or named as one)."""
+    with db._connect() as conn:
+        rows = conn.execute(
+            """SELECT p.filepath FROM photos p LEFT JOIN photo_set_members m ON m.filepath = p.filepath
+               WHERE p.folder = ? AND (m.position < 0 OR LOWER(p.filename) LIKE '%-hdr.tif')""",
+            (folder,)).fetchall()
+    return {r[0] for r in rows}
 
 
 def _one_per_pair(frames: list[Frame]) -> list[Frame]:
@@ -325,9 +339,13 @@ def replace_camera_sets(db, folder: str, found: list[FoundSet]) -> bool:
         for r in conn.execute(
                 """SELECT s.id, s.kind, s.cover, m.filepath FROM photo_sets s
                    JOIN photo_set_members m ON m.set_id = s.id
-                   WHERE s.folder = ? AND s.source = 'camera' ORDER BY s.id, m.position""", (folder,)):
+                   WHERE s.folder = ? AND s.source = 'camera' AND m.position >= 0
+                   ORDER BY s.id, m.position""", (folder,)):
             old.setdefault(r["id"], {"kind": r["kind"], "cover": r["cover"], "members": []})["members"].append(r["filepath"])
         by_members = {tuple(v["members"]): (k, v) for k, v in old.items()}
+        merged = {r[0]: r[1] for r in conn.execute(
+            """SELECT m.set_id, m.filepath FROM photo_set_members m JOIN photo_sets s ON s.id = m.set_id
+               WHERE s.folder = ? AND s.source = 'camera' AND m.position < 0""", (folder,))}
 
         wanted = []
         for s in found:
@@ -351,6 +369,16 @@ def replace_camera_sets(db, folder: str, found: list[FoundSet]) -> bool:
             conn.executemany(
                 "INSERT INTO photo_set_members (filepath, set_id, position) VALUES (?, ?, ?)",
                 [(fp, set_id, i) for i, fp in enumerate(members)])
+            # A set found again with a frame more or less keeps the merge made of
+            # the set it replaces (the person can merge it again).
+            for old_id, merge in list(merged.items()):
+                if old_id not in keep and len(set(old[old_id]["members"]) & set(members)) >= 2:
+                    conn.execute("DELETE FROM photo_set_members WHERE filepath = ?", (merge,))
+                    conn.execute("INSERT INTO photo_set_members (filepath, set_id, position) VALUES (?, ?, ?)",
+                                 (merge, set_id, MERGED))
+                    conn.execute("UPDATE photo_sets SET cover = ? WHERE id = ?", (merge, set_id))
+                    del merged[old_id]
+                    break
         stale = [k for k in old if k not in keep]
         if stale:
             changed = True
@@ -364,7 +392,7 @@ def replace_camera_sets(db, folder: str, found: list[FoundSet]) -> bool:
 def _drop_empty(conn) -> None:
     """A set left with fewer than two frames is no longer a set."""
     thin = [r[0] for r in conn.execute(
-        """SELECT s.id FROM photo_sets s LEFT JOIN photo_set_members m ON m.set_id = s.id
+        """SELECT s.id FROM photo_sets s LEFT JOIN photo_set_members m ON m.set_id = s.id AND m.position >= 0
            GROUP BY s.id HAVING COUNT(m.filepath) < 2""")]
     if thin:
         marks = ",".join("?" * len(thin))
@@ -443,11 +471,13 @@ def get_set(db, set_id: int) -> Optional[dict]:
         if s is None:
             return None
         members = conn.execute(
-            """SELECT m.filepath, b.value FROM photo_set_members m
+            """SELECT m.filepath, m.position, b.value FROM photo_set_members m
                LEFT JOIN bracket_marks b ON b.filepath = m.filepath
                WHERE m.set_id = ? ORDER BY m.position""", (set_id,)).fetchall()
     return {"id": s["id"], "folder": s["folder"], "kind": s["kind"], "source": s["source"],
-            "cover": s["cover"], "members": [{"filepath": r["filepath"], "value": r["value"] or ""} for r in members]}
+            "cover": s["cover"], "merged": next((r["filepath"] for r in members if r["position"] < 0), ""),
+            "members": [{"filepath": r["filepath"], "value": _value(r["value"], r["position"])}
+                        for r in members if r["position"] >= 0]}
 
 
 def sets_in_folder(db, folder: str) -> dict[str, dict]:
@@ -458,7 +488,7 @@ def sets_in_folder(db, folder: str) -> dict[str, dict]:
     with db._connect() as conn:
         rows = conn.execute(
             """SELECT p2.filepath, m.filepath AS member, m.position, s.id, s.kind, s.source, s.cover,
-                      (SELECT COUNT(*) FROM photo_set_members c WHERE c.set_id = s.id) AS size,
+                      (SELECT COUNT(*) FROM photo_set_members c WHERE c.set_id = s.id AND c.position >= 0) AS size,
                       b.value
                FROM photo_sets s JOIN photo_set_members m ON m.set_id = s.id
                JOIN photos p ON p.filepath = m.filepath
@@ -469,7 +499,8 @@ def sets_in_folder(db, folder: str) -> dict[str, dict]:
     for r in rows:
         out[r["filepath"]] = {
             "id": r["id"], "kind": r["kind"], "source": r["source"], "size": r["size"],
-            "cover": r["member"] == r["cover"], "position": r["position"], "value": r["value"] or "",
+            "cover": r["member"] == r["cover"], "position": r["position"],
+            "value": _value(r["value"], r["position"]), "merged": r["position"] < 0,
         }
     return out
 
@@ -515,3 +546,55 @@ def fold(records: list, in_sets: dict[str, dict]) -> list:
         elif stand_in.setdefault(s["id"], r.base_name) == r.base_name:
             out.append(r)
     return out
+
+
+
+# ── A set's merge ────────────────────────────────────────────────────
+#
+# Merging a set (an HDR merge of an exposure bracket: catalog/hdr_merge.py)
+# writes a new file beside its frames. The new file joins the set ahead of its
+# frames (position -1) and becomes its cover: the set is still one tile, and it
+# now shows the merge. Finding the camera's sets again leaves it there.
+
+MERGED = -1
+
+
+def _value(value: Optional[str], position: int) -> str:
+    return "HDR" if position < 0 else (value or "")
+
+
+def attach_merge(db, set_id: int, filepath: str) -> None:
+    """Make ``filepath`` (in the catalog already) the merge of set ``set_id``,
+    and its cover, in place of an earlier merge."""
+    with db._connect() as conn:
+        conn.execute("DELETE FROM photo_set_members WHERE set_id = ? AND position < 0", (set_id,))
+        conn.execute("DELETE FROM photo_set_members WHERE filepath = ?", (filepath,))
+        conn.execute("INSERT INTO photo_set_members (filepath, set_id, position) VALUES (?, ?, ?)",
+                     (filepath, set_id, MERGED))
+        conn.execute("UPDATE photo_sets SET cover = ? WHERE id = ?", (filepath, set_id))
+
+
+def bracket_frames(db, set_id: int) -> list[dict]:
+    """A set's own frames (not its merge), in shot order, each with the light
+    it took in (``ev``, None when it was not read)."""
+    with db._connect() as conn:
+        rows = conn.execute(
+            """SELECT m.filepath, b.ev FROM photo_set_members m
+               LEFT JOIN bracket_marks b ON b.filepath = m.filepath
+               WHERE m.set_id = ? AND m.position >= 0 ORDER BY m.position""", (set_id,)).fetchall()
+    return [{"filepath": r["filepath"], "ev": r["ev"]} for r in rows]
+
+
+def merge_source(db, filepath: str) -> Optional[str]:
+    """For a set's merge, the frame it was measured against: its middle
+    exposure (the frame whose camera look it borrows). None for any other file."""
+    with db._connect() as conn:
+        row = conn.execute("SELECT set_id FROM photo_set_members WHERE filepath = ? AND position < 0",
+                           (filepath,)).fetchone()
+    if row is None:
+        return None
+    frames = [f for f in bracket_frames(db, row["set_id"]) if f["ev"] is not None]
+    if not frames:
+        return None
+    frames.sort(key=lambda f: f["ev"])
+    return frames[len(frames) // 2]["filepath"]
