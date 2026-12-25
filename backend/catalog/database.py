@@ -658,6 +658,19 @@ _MIGRATIONS = [
         position INTEGER NOT NULL DEFAULT 0
     )""",
     "CREATE INDEX IF NOT EXISTS idx_photo_set_members_set ON photo_set_members(set_id)",
+    # The settings a frame was shot at (shutter, aperture, focal length), for
+    # finding sweeps: NULL for a file read before they were, which is read again.
+    "ALTER TABLE bracket_marks ADD COLUMN settings TEXT",
+    # Whether two frames shot one after the other overlap, and how far the
+    # second moved (catalog/sets.py find_sweeps): 'moved', 'same' or 'apart'.
+    """CREATE TABLE IF NOT EXISTS sweep_pairs (
+        first TEXT NOT NULL,
+        second TEXT NOT NULL,
+        verdict TEXT NOT NULL,
+        shift REAL,
+        read_at TEXT DEFAULT '',
+        PRIMARY KEY (first, second)
+    )""",
 ]
 
 

@@ -21,9 +21,15 @@ Two kinds of set:
   own maker notes (:func:`read_mark`), never guessed from how alike they look.
   They are found again whenever a folder is looked at (:func:`scan_folder`);
   each file is read once, at the size it had.
-* **By hand.** Frames the person put together (a panorama sweep has no mark
-  the camera writes). These are kept until the person breaks them up, and a
-  frame in one is left out of the camera's sets.
+* **Found sweeps.** A panorama sweep has no mark the camera writes, but it
+  has a shape (:func:`find_sweeps`): a run of frames from one camera at the
+  same shutter, aperture and focal length, a second or two apart, each
+  overlapping the one before and moved from it. The overlap is what tells a
+  sweep from a burst (the same view again) and from a walk with the camera
+  set to manual (no overlap); it is measured on the grid thumbnails, once a
+  pair. These are kept and let go like the camera's own.
+* **By hand.** Frames the person put together. These are kept until the
+  person breaks them up, and a frame in one is left out of the found sets.
 
 Sets live in the catalog only. The camera's are read again from the files if
 the catalog is rebuilt; a set made by hand is not, yet.
@@ -47,7 +53,7 @@ TAGS = [
     "Canon:AutoExposureBracketing", "Canon:BracketMode", "Canon:BracketShotNumber",
     "Canon:BracketValue", "Canon:FocusBracketing", "Canon:PictureStyle",
     "ExposureTime#", "FNumber#", "ISO#", "ExposureCompensation#",
-    "DateTimeOriginal", "SubSecTimeOriginal",
+    "DateTimeOriginal", "SubSecTimeOriginal", "FocalLength#",
 ]
 
 # How far apart two frames of one bracket may be. A camera fires a bracket
@@ -76,6 +82,16 @@ class Frame:
     time: Optional[float]   # seconds, comparable within a folder
     mark: Optional[Mark]
     camera: str = ""
+
+
+@dataclass
+class SweepFrame:
+    """One file that could be a frame of a sweep."""
+
+    filepath: str
+    time: Optional[float]
+    camera: str
+    settings: str           # shutter|aperture|focal length; "" when not all known
 
 
 @dataclass
@@ -170,6 +186,16 @@ def _int(value) -> Optional[int]:
     return int(f) if f is not None and f > 0 else None
 
 
+def shot_settings(entry: dict) -> str:
+    """What a sweep keeps the same from frame to frame: the shutter, the
+    aperture and the focal length (not the ISO, which an automatic ISO moves
+    in manual mode). "" when any of them is not known."""
+    t, n, f = _num(entry.get("ExposureTime")), _num(entry.get("FNumber")), _num(entry.get("FocalLength"))
+    if not t or not n or not f:
+        return ""
+    return f"{t:.6g}|{n:.3g}|{f:.4g}"
+
+
 def shot_time(entry: dict) -> Optional[float]:
     """When a frame was taken, in seconds, to the fraction its camera writes."""
     raw = str(entry.get("DateTimeOriginal") or "").strip()
@@ -230,8 +256,9 @@ def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
-def stored_marks(db, folder: str) -> dict[str, tuple[int, Optional[Mark], Optional[float]]]:
-    """Each file of ``folder`` already read: (its size then, its mark, its time)."""
+def stored_marks(db, folder: str) -> dict[str, tuple[int, Optional[Mark], Optional[float], Optional[str]]]:
+    """Each file of ``folder`` already read: (its size then, its mark, its time,
+    its settings; None when read before settings were)."""
     with db._connect() as conn:
         rows = conn.execute(
             "SELECT m.* FROM bracket_marks m JOIN photos p ON p.filepath = m.filepath WHERE p.folder = ?",
@@ -239,30 +266,32 @@ def stored_marks(db, folder: str) -> dict[str, tuple[int, Optional[Mark], Option
     out = {}
     for r in rows:
         mark = Mark(r["kind"], r["value"], r["mark_key"], r["shot"], r["ev"]) if r["kind"] else None
-        out[r["filepath"]] = (r["source_size"], mark, r["shot_time"])
+        out[r["filepath"]] = (r["source_size"], mark, r["shot_time"], r["settings"])
     return out
 
 
-def store_marks(db, read: dict[str, tuple[int, Optional[Mark], Optional[float]]]) -> None:
+def store_marks(db, read: dict[str, tuple[int, Optional[Mark], Optional[float], str]]) -> None:
     if not read:
         return
     with db._connect() as conn:
         conn.executemany(
             """INSERT OR REPLACE INTO bracket_marks
-               (filepath, source_size, kind, value, mark_key, shot, ev, shot_time, read_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               (filepath, source_size, kind, value, mark_key, shot, ev, shot_time, settings, read_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             [(fp, size, m.kind if m else "", m.value if m else "", m.key if m else "",
-              m.shot if m else None, m.ev if m else None, t, _now())
-             for fp, (size, m, t) in read.items()])
+              m.shot if m else None, m.ev if m else None, t, settings, _now())
+             for fp, (size, m, t, settings) in read.items()])
 
 
-def scan_folder(db, library_root, folder: str, reader=None) -> dict:
+def scan_folder(db, library_root, folder: str, reader=None, overlap=None) -> dict:
     """Read the bracket marks of every file in ``folder`` not read at its
     present size, and make the camera's sets again from them.
 
     ``reader(paths, tags) -> {str(path): entry}`` reads the tags (exiftool by
-    default; a test passes its own). Answers how many files were read and how
-    many camera sets the folder holds, and whether its sets changed.
+    default; a test passes its own). ``overlap(first, second) -> (verdict,
+    shift)`` says how two frames overlap (see :func:`overlap_of`); without it
+    sweeps are not looked for. Answers how many files were read and how many
+    camera sets the folder holds, and whether its sets changed.
     """
     if reader is None:
         from thumbnails.extract import _batch_extract_exif as reader  # noqa: N813
@@ -276,7 +305,8 @@ def scan_folder(db, library_root, folder: str, reader=None) -> dict:
     from config import is_video
     todo = [r for r in photos
             if not is_video(r["extension"])
-            and (r["filepath"] not in known or known[r["filepath"]][0] != r["file_size"])]
+            and (r["filepath"] not in known or known[r["filepath"]][0] != r["file_size"]
+                 or known[r["filepath"]][3] is None)]
     read: dict = {}
     if todo:
         entries = reader([root / r["filepath"] for r in todo], TAGS) or {}
@@ -284,7 +314,7 @@ def scan_folder(db, library_root, folder: str, reader=None) -> dict:
             entry = entries.get(str(root / r["filepath"]))
             if entry is None:
                 continue   # not read this time (exiftool missing or the batch failed): ask again later
-            read[r["filepath"]] = (r["file_size"], read_mark(entry), shot_time(entry))
+            read[r["filepath"]] = (r["file_size"], read_mark(entry), shot_time(entry), shot_settings(entry))
         store_marks(db, read)
         known.update(read)
 
@@ -292,15 +322,163 @@ def scan_folder(db, library_root, folder: str, reader=None) -> dict:
     # A merge carries its frame's time but is no frame of a bracket: between
     # the frames, it would break the run.
     merges = _merges(db, folder)
-    frames = [Frame(fp, t, m, cameras.get(fp, "")) for fp, (_, m, t) in known.items()
+    frames = [Frame(fp, t, m, cameras.get(fp, "")) for fp, (_, m, t, _s) in known.items()
               if fp in cameras and fp not in merges]
     # A JPEG beside its RAW carries the same mark and the same moment; the grid
     # already shows the pair as one photo, so only one of them is grouped.
     frames = _one_per_pair(frames)
     frames.sort(key=lambda f: (f.time if f.time is not None else math.inf, f.filepath))
     found = group(frames)
+    if overlap is not None:
+        bracketed = {m.filepath for s in found for m in s.members}
+        taken = _taken_by_hand(db, folder)
+        candidates = [SweepFrame(f.filepath, f.time, f.camera, known[f.filepath][3] or "")
+                      for f in frames if f.filepath not in bracketed and f.filepath not in taken]
+        found += find_sweeps(candidates, _remembered(db, overlap))
     changed = replace_camera_sets(db, folder, found)
     return {"folder": folder, "read": len(read), "sets": len(found), "changed": changed}
+
+
+# ── Sweeps ───────────────────────────────────────────────────────────
+
+# How far apart two frames of a sweep may be: the photographer turns and holds
+# still between frames, a second or two, and pauses longer between rows.
+SWEEP_MAX_GAP = 10.0
+# A burst fires faster than anyone turns a camera: a run whose frames come
+# quicker than this, on the whole, is a burst following something that moved.
+SWEEP_MIN_GAP = 0.4
+SWEEP_MIN_FRAMES = 3
+# How far the second frame of a pair moved, as a share of the frame. Frames of
+# real sweeps (an R6 at 24 mm, by hand) moved 0.20-0.75; a subject framed
+# again, a little to one side, 0.08-0.15; a burst, under 0.08.
+SWEEP_MIN_SHIFT = 0.18
+# How many frames of a run a frame that does not overlap the last one is tried
+# against: the first frame of a new row overlaps the start of the row before,
+# not the end of it.
+SWEEP_ROW_LOOKBACK = 40
+# Matches a pair needs to count as overlapping.
+SWEEP_MIN_INLIERS = 20
+
+
+def find_sweeps(frames: list[SweepFrame], overlap) -> list[FoundSet]:
+    """The sweeps in ``frames`` (in shot order): runs of at least
+    SWEEP_MIN_FRAMES from one camera at the same settings, each within
+    SWEEP_MAX_GAP of the one before and overlapping it, moved
+    (``overlap(first, second)`` answers ``(verdict, shift)``; it is asked only
+    about pairs that could be in a sweep). A frame that does not overlap the
+    last of the run at all but does overlap an earlier one starts the run's
+    next row; one that hardly moved from the last ends the run. A run that
+    comes faster than SWEEP_MIN_GAP a frame is a burst, not a sweep.
+
+    Each camera is followed on its own: with two cameras in hand, a frame
+    from the other one falls between two frames of a sweep and must not end it."""
+    by_camera: dict[str, list[SweepFrame]] = {}
+    for f in frames:
+        by_camera.setdefault(f.camera, []).append(f)
+    out: list[FoundSet] = []
+    for own in by_camera.values():
+        out += _sweeps_of(own, overlap)
+    out.sort(key=lambda s: (s.members[0].time if s.members[0].time is not None else math.inf,
+                            s.members[0].filepath))
+    return out
+
+
+def _sweeps_of(frames: list[SweepFrame], overlap) -> list[FoundSet]:
+    """find_sweeps for the frames of one camera."""
+    out: list[FoundSet] = []
+    run: list[SweepFrame] = []
+
+    def close_run():
+        if len(run) >= SWEEP_MIN_FRAMES:
+            gaps = sorted(b.time - a.time for a, b in zip(run, run[1:]))
+            if gaps[len(gaps) // 2] >= SWEEP_MIN_GAP:
+                out.append(FoundSet("pano", [Frame(f.filepath, f.time, None, f.camera) for f in run]))
+
+    for f in frames:
+        prev = run[-1] if run else None
+        could = (
+            prev is not None and f.settings and f.settings == prev.settings
+            and prev.time is not None and f.time is not None and 0 <= f.time - prev.time <= SWEEP_MAX_GAP
+        )
+        verdict = overlap(prev.filepath, f.filepath)[0] if could else None
+        joins = verdict == "moved"
+        if verdict == "apart" and len(run) >= 2:
+            # A new row: it meets an earlier frame of the run, not the last.
+            # (Not a frame that hardly moved from the last: that is the same
+            # view again, someone framing it once more, and ends the run.)
+            earlier = run[-2::-1][:SWEEP_ROW_LOOKBACK]
+            joins = any(overlap(r.filepath, f.filepath)[0] == "moved" for r in earlier)
+        if joins:
+            run.append(f)
+            continue
+        close_run()
+        run = [f] if f.settings and f.time is not None else []
+    close_run()
+    return out
+
+
+def _remembered(db, overlap):
+    """``overlap``, with each pair's answer kept in the catalog, so a folder
+    looked at again does not match its frames again."""
+    def ask(first: str, second: str):
+        with db._connect() as conn:
+            row = conn.execute("SELECT verdict, shift FROM sweep_pairs WHERE first = ? AND second = ?",
+                               (first, second)).fetchone()
+        if row is not None:
+            return row["verdict"], row["shift"]
+        verdict, shift = overlap(first, second)
+        if verdict is not None:          # None: not known this time (no thumbnail yet); ask again later
+            with db._connect() as conn:
+                conn.execute("INSERT OR REPLACE INTO sweep_pairs (first, second, verdict, shift, read_at) "
+                             "VALUES (?, ?, ?, ?, ?)", (first, second, verdict, shift, _now()))
+        return verdict, shift
+    return ask
+
+
+def _taken_by_hand(db, folder: str) -> set[str]:
+    with db._connect() as conn:
+        taken = {r[0] for r in conn.execute(
+            """SELECT m.filepath FROM photo_set_members m JOIN photo_sets s ON s.id = m.set_id
+               WHERE s.folder = ? AND s.source = 'hand'""", (folder,))}
+        taken |= {r[0] for r in conn.execute(
+            """SELECT r.filepath FROM bracket_marks_released r JOIN photos p ON p.filepath = r.filepath
+               WHERE p.folder = ?""", (folder,))}
+    return taken
+
+
+def overlap_of(first, second) -> tuple[Optional[str], Optional[float]]:
+    """How two pictures (8-bit, any size) overlap: ``("moved", shift)`` when
+    one is the other moved by ``shift`` of the frame, ``("same", shift)`` when
+    it hardly moved, ``("apart", None)`` when they do not overlap."""
+    import cv2
+    import numpy as np
+
+    def gray(img):
+        img = np.asarray(img)
+        return cv2.cvtColor(img, cv2.COLOR_RGB2GRAY) if img.ndim == 3 else img
+
+    a, b = gray(first), gray(second)
+    if (a.shape[0] > a.shape[1]) != (b.shape[0] > b.shape[1]):
+        return "apart", None     # one upright, one on its side: a sweep keeps its frames' way up
+    sift = cv2.SIFT_create(nfeatures=1500)
+    ka, da = sift.detectAndCompute(a, None)
+    kb, db_ = sift.detectAndCompute(b, None)
+    if da is None or db_ is None or len(ka) < SWEEP_MIN_INLIERS or len(kb) < SWEEP_MIN_INLIERS:
+        return "apart", None
+    pairs = cv2.BFMatcher(cv2.NORM_L2).knnMatch(da, db_, k=2)
+    good = [p[0] for p in pairs if len(p) == 2 and p[0].distance < 0.75 * p[1].distance]
+    if len(good) < SWEEP_MIN_INLIERS:
+        return "apart", None
+    src = np.float32([ka[m.queryIdx].pt for m in good])
+    dst = np.float32([kb[m.trainIdx].pt for m in good])
+    h, inliers = cv2.findHomography(src, dst, cv2.RANSAC, 3.0)
+    if h is None or int(inliers.sum()) < SWEEP_MIN_INLIERS:
+        return "apart", None
+    height, width = a.shape[:2]
+    centre = np.float32([[[width / 2, height / 2]]])
+    moved = cv2.perspectiveTransform(centre, h)[0, 0]
+    shift = float(max(abs(moved[0] - width / 2) / width, abs(moved[1] - height / 2) / height))
+    return ("moved" if shift >= SWEEP_MIN_SHIFT else "same"), round(shift, 3)
 
 
 def _merges(db, folder: str) -> set[str]:
