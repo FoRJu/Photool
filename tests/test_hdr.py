@@ -141,9 +141,9 @@ class TestFile:
         assert len(np.unique(kept.view(np.uint32) & np.uint32((1 << (23 - hdr_merge.KEEP_BITS)) - 1))) == 1
 
     def test_a_write_that_fails_leaves_nothing_behind(self, monkeypatch):
-        import cv2
-
-        monkeypatch.setattr(cv2, "imencode", lambda *a, **k: (False, None))
+        def broken(*a, **k):
+            raise RuntimeError("disk full")
+        monkeypatch.setattr(hdr_merge, "_tiff_header", broken)
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "R0002-HDR.tif"
             with pytest.raises(RuntimeError):

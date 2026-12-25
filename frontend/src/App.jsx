@@ -120,11 +120,18 @@ function SetBadge({ photo, open, onToggle, onCover, onBreak, onMerge }) {
         title={`${s.size} frames, one ${kind.name} (${from}). Stars, picks and rejects go to every frame. Click to ${open ? "fold it back to one tile" : "see its frames"}.`}
       >{kind.icon} {s.size} {kind.short}{(s.kind === "style" || s.merged) && s.value ? ` · ${s.value}` : ""}</button>
       {s.kind === "exposure" && onMerge && (
-        <button onClick={(e) => { e.stopPropagation(); onMerge(s.id); }} data-testid="set-merge"
+        <button onClick={(e) => { e.stopPropagation(); onMerge(s.id, "merge"); }} data-testid="set-merge"
           className="px-1 py-0.5 rounded bg-neutral-900/85 border border-indigo-500/60 text-indigo-100 text-[10px] leading-none opacity-0 group-hover:opacity-100"
           title={s.merged ? "Merge these frames again into one HDR photo, replacing the merge shown"
             : "Merge these frames into one HDR photo: saved beside them as a TIFF, shown on this tile"}>
           {s.merged ? "Merge again" : "Merge HDR"}</button>
+      )}
+      {s.kind === "pano" && onMerge && (
+        <button onClick={(e) => { e.stopPropagation(); onMerge(s.id, "stitch"); }} data-testid="set-stitch"
+          className="px-1 py-0.5 rounded bg-neutral-900/85 border border-indigo-500/60 text-indigo-100 text-[10px] leading-none opacity-0 group-hover:opacity-100"
+          title={s.merged ? "Stitch these frames again, replacing the panorama shown"
+            : "Stitch these frames into one panorama: saved beside them as a TIFF, shown on this tile. About a minute for twenty frames."}>
+          {s.merged ? "Stitch again" : "Stitch pano"}</button>
       )}
       {open && onBreak && (
         <button onClick={(e) => { e.stopPropagation(); onBreak(s.id); }} data-testid="set-break"
@@ -1114,7 +1121,7 @@ function ReviewProgress({ stats, resume, onResume, onClearResume, className = ""
 // suggestions, measuring) and tagging open from it.
 
 function FolderActions({ onEditRestored, count, tags, busy, message, onAddToBasket, onSlideshow, onCheckFaces, onSuggestBest, facesChecked = false, onApplyTag, bursts = [], burstCoverage = null, onRejectDuplicates, quality = null, measuring = false, onMeasure, selecting = false, onSelect,
-  unmerged = 0, merging = null, onMergeAll = null }) {
+  unmerged = 0, unstitched = 0, merging = null, onMergeAll = null, onStitchAll = null }) {
   const [tagDraft, setTagDraft] = useState("");
   const [bestCount, setBestCount] = useState(20);
   const canTag = tagDraft.trim().length > 0;
@@ -1172,10 +1179,17 @@ function FolderActions({ onEditRestored, count, tags, busy, message, onAddToBask
         {onMergeAll && (merging || unmerged > 0) && (
           <button onClick={() => !merging && onMergeAll()} disabled={!!merging} data-testid="merge-all"
             className="px-2.5 py-1 rounded bg-indigo-900/60 text-indigo-100 hover:bg-indigo-800 disabled:opacity-80 transition-colors"
-            title={merging ? `Merging: ${merging.step || "starting"}`
+            title={merging ? `${merging.what === "stitch" ? "Stitching" : "Merging"}: ${merging.step || "starting"}`
               : `Merge each of the ${unmerged} exposure bracket${unmerged === 1 ? "" : "s"} in this folder into one HDR photo. The frames stay as they are; each merge is saved beside them as a TIFF and shown on its set's tile.`}>
-            {merging ? `± Merging ${Math.min(merging.done + 1, merging.total)} of ${merging.total}…`
+            {merging ? `${merging.what === "stitch" ? "⇔ Stitching" : "± Merging"} ${Math.min(merging.done + 1, merging.total)} of ${merging.total}…`
               : `± Merge ${unmerged} HDR`}
+          </button>
+        )}
+        {onStitchAll && !merging && unstitched > 0 && (
+          <button onClick={() => onStitchAll()} data-testid="stitch-all"
+            className="px-2.5 py-1 rounded bg-indigo-900/60 text-indigo-100 hover:bg-indigo-800 transition-colors"
+            title={`Stitch each of the ${unstitched} pano set${unstitched === 1 ? "" : "s"} in this folder into one panorama, saved beside its frames as a TIFF and shown on its set's tile. About a minute for twenty frames.`}>
+            ⇔ Stitch {unstitched} pano
           </button>
         )}
 
@@ -5308,15 +5322,15 @@ function PhotoolApp({ access }) {
   // is done, then the folder is read again to show each merge on its tile.
   const [mergeJob, setMergeJob] = useState(null);
   const [mergeMessage, setMergeMessage] = useState("");
-  const startMerge = useCallback(async (body) => {
+  const startMerge = useCallback(async (body, what = "merge") => {
     setMergeMessage("");
     try {
-      const res = await fetch(`${API}/catalog/sets/merge`, {
+      const res = await fetch(`${API}/catalog/sets/${what}`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
       });
       const out = await res.json();
-      if (!res.ok) { setMergeMessage(out.detail || "Not merged"); return; }
-      setMergeJob({ id: out.job, total: out.sets, done: 0, failed: 0, step: "" });
+      if (!res.ok) { setMergeMessage(out.detail || (what === "stitch" ? "Not stitched" : "Not merged")); return; }
+      setMergeJob({ id: out.job, what, total: out.sets, done: 0, failed: 0, step: "" });
     } catch { setMergeMessage("The backend is not reachable"); }
   }, []);
   useEffect(() => {
@@ -5327,9 +5341,13 @@ function PhotoolApp({ access }) {
         const state = await fetch(`${API}/catalog/sets/merge/${mergeJob.id}`).then((r) => r.json());
         if (stop) return;
         if (state.status === "done") {
+          const stitch = mergeJob.what === "stitch";
           setMergeJob(null);
-          const failed = state.failed ? ` · ${state.failed} could not be merged: ${state.errors?.[0]?.error || ""}` : "";
-          setMergeMessage(`${state.done - state.failed} HDR merge${state.done - state.failed === 1 ? "" : "s"} made${failed}`);
+          const made = state.done - state.failed;
+          const failed = state.failed ? ` · ${state.failed} could not be ${stitch ? "stitched" : "merged"}: ${state.errors?.[0]?.error || ""}` : "";
+          const left = stitch ? (state.merged || []).reduce((n, m) => n + (m.dropped?.length || 0), 0) : 0;
+          setMergeMessage(`${made} ${stitch ? "panorama" : "HDR merge"}${made === 1 ? "" : "s"} made${
+            left ? ` · ${left} frame${left === 1 ? "" : "s"} did not fit and ${left === 1 ? "was" : "were"} left out` : ""}${failed}`);
           reloadSets();
           return;
         }
@@ -5344,6 +5362,13 @@ function PhotoolApp({ access }) {
     const ids = new Set();
     for (const p of basePhotosRef.current) {
       if (p.set?.kind === "exposure" && p.set.cover && !p.set.merged) ids.add(p.set.id);
+    }
+    return ids.size;
+  }, [photos]); // eslint-disable-line react-hooks/exhaustive-deps
+  const unstitchedSets = useMemo(() => {
+    const ids = new Set();
+    for (const p of basePhotosRef.current) {
+      if (p.set?.kind === "pano" && p.set.cover && !p.set.merged) ids.add(p.set.id);
     }
     return ids.size;
   }, [photos]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -6221,6 +6246,8 @@ function PhotoolApp({ access }) {
                       unmerged={unmergedSets}
                       merging={mergeJob}
                       onMergeAll={() => startMerge({ folder: selectedFolder })}
+                      unstitched={unstitchedSets}
+                      onStitchAll={() => startMerge({ folder: selectedFolder }, "stitch")}
                     />}
                     <div className="flex items-center gap-4 sm:ml-auto flex-wrap">
                       <ReviewProgress
@@ -6268,7 +6295,7 @@ function PhotoolApp({ access }) {
                     proposalByPath={proposals}
                     selected={picked} selecting={picking} onPick={pickPhoto}
                     expandedSets={expandedSets} onToggleSet={toggleSet} onSetCover={coverSet} onBreakSet={breakSet}
-                    onMergeSet={mergeJob ? null : (id) => startMerge({ set_ids: [id] })} />
+                    onMergeSet={mergeJob ? null : (id, what) => startMerge({ set_ids: [id] }, what)} />
                 )}
               </>
             )}

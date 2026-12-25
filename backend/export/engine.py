@@ -2014,8 +2014,15 @@ def camera_look_for(source: Path, rgb, relearn: bool = False):
     if source.suffix.lower() not in _RAW_EXTENSIONS:
         # A merge of a bracket (catalog/hdr_merge.py) has no JPEG of its own, but
         # it is its middle frame with more light in it: it takes that frame's look.
+        # A stitched sweep (catalog/pano_stitch.py) takes it too, all but its
+        # vignetting correction: each frame was corrected before it was laid in.
         base = merge_source_of(source)
-        return camera_look_for(base, rgb, relearn) if base is not None else None
+        look = camera_look_for(base, rgb, relearn) if base is not None else None
+        if look is not None and source.name.lower().endswith("-pano.tif") and any(look.vignette):
+            import dataclasses
+
+            look = dataclasses.replace(look, vignette=(0.0, 0.0))
+        return look
     if negative_of(source) is not None:
         # Its JPEG is a negative too: a look learned from that pair would undo the
         # inversion.

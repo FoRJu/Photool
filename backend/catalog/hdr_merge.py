@@ -18,6 +18,7 @@ import subprocess
 import threading
 import time
 import uuid
+import zlib
 from pathlib import Path
 from typing import Optional
 
@@ -33,25 +34,103 @@ _jobs: dict[str, dict] = {}
 _one_at_a_time = threading.Lock()
 
 
-def write_tiff(path: Path, rgb: np.ndarray) -> None:
+def write_tiff(path: Path, rgb: np.ndarray, workers: int = 8) -> None:
     """A linear float picture as a 32-bit float TIFF, compressed without loss
     (deflate with the floating-point predictor), the way export/scans.py reads
-    it back. Encoded in memory (OpenCV cannot open a path with characters
-    outside the system's code page) and written to a temporary name first, so
-    a merge that fails halfway leaves no broken file."""
-    import cv2
+    it back. Written to a temporary name first, so a merge that fails halfway
+    leaves no broken file.
 
-    ok, data = cv2.imencode(".tiff", _half_precision(rgb[..., ::-1]), [
-        cv2.IMWRITE_TIFF_COMPRESSION, cv2.IMWRITE_TIFF_COMPRESSION_ADOBE_DEFLATE,
-        cv2.IMWRITE_TIFF_PREDICTOR, cv2.IMWRITE_TIFF_PREDICTOR_FLOATINGPOINT])
-    if not ok:
-        raise RuntimeError("the merge could not be encoded as TIFF")
+    Encoded here rather than by OpenCV or tifffile: OpenCV compresses on one
+    thread (89 s for a 130 MP panorama), and tifffile needs the imagecodecs
+    package for the floating-point predictor, without which the file is half
+    as big again. The predictor is a byte shuffle and a difference (Adobe's
+    TIFF Technical Note 3), and the strips compress side by side (zlib lets go
+    of the interpreter while it works)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    data = _half_precision(rgb)
+    height, width = data.shape[:2]
+    rows = max(1, min(height, (1 << 20) // (width * 12)))      # strips of about a megabyte
+    starts = list(range(0, height, rows))
+
+    def strip(y: int) -> bytes:
+        return zlib.compress(_float_predict(data[y:y + rows]), 6)
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        strips = list(pool.map(strip, starts))
+    del data
+
     tmp = path.with_name(path.name + ".part")
     try:
-        tmp.write_bytes(data.tobytes())
+        with open(tmp, "wb") as f:
+            f.write(_tiff_header(width, height, rows, [len(b) for b in strips]))
+            for b in strips:
+                f.write(b)
         tmp.replace(path)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def _float_predict(block: np.ndarray) -> bytes:
+    """Rows of float32 RGB through the TIFF floating-point predictor: each
+    row's bytes regrouped most significant first (byte planes, big-endian
+    order), then each byte less the one three before it."""
+    h = block.shape[0]
+    planes = block.astype("<f4", copy=False).view(np.uint8).reshape(h, -1, 4)[:, :, ::-1]
+    planes = np.ascontiguousarray(planes.transpose(0, 2, 1)).reshape(h, -1)
+    out = planes.copy()
+    out[:, 3:] -= planes[:, :-3]
+    return out.tobytes()
+
+
+def _tiff_header(width: int, height: int, rows: int, sizes: list[int]) -> bytes:
+    """A little-endian baseline TIFF header and its one directory, for strips of
+    ``sizes`` bytes that follow it in order."""
+    import struct
+
+    n = len(sizes)
+    software = b"Photool\x00"
+    tags = 14
+    ifd_at = 8
+    after = ifd_at + 2 + tags * 12 + 4
+    bps_at = after
+    fmt_at = bps_at + 6
+    soft_at = fmt_at + 6
+    offsets_at = soft_at + len(software)
+    counts_at = offsets_at + 4 * n
+    data_at = counts_at + 4 * n
+    offsets, at = [], data_at
+    for size in sizes:
+        offsets.append(at)
+        at += size
+    if at >= 1 << 32:
+        raise ValueError("too big for a TIFF")
+
+    def tag(code, kind, count, value):
+        # kind 3 = SHORT, 4 = LONG, 2 = ASCII
+        if kind == 3 and count == 1:
+            return struct.pack("<HHIHH", code, kind, count, value, 0)
+        return struct.pack("<HHII", code, kind, count, value)
+
+    entries = [
+        tag(256, 4, 1, width), tag(257, 4, 1, height), tag(258, 3, 3, bps_at),
+        tag(259, 3, 1, 8),                         # deflate
+        tag(262, 3, 1, 2),                         # RGB
+        tag(273, 4, n, offsets_at) if n > 1 else tag(273, 4, 1, offsets[0]),
+        tag(277, 3, 1, 3), tag(278, 4, 1, rows),
+        tag(279, 4, n, counts_at) if n > 1 else tag(279, 4, 1, sizes[0]),
+        tag(284, 3, 1, 1),                         # chunky
+        tag(305, 2, len(software), soft_at),
+        tag(317, 3, 1, 3),                         # floating-point predictor
+        tag(339, 3, 3, fmt_at),                    # IEEE float
+        tag(296, 3, 1, 1),                         # no resolution unit
+    ]
+    entries.sort(key=lambda e: struct.unpack("<H", e[:2])[0])
+    head = b"II*\x00" + struct.pack("<I", ifd_at)
+    ifd = struct.pack("<H", tags) + b"".join(entries) + struct.pack("<I", 0)
+    extra = (struct.pack("<3H", 32, 32, 32) + struct.pack("<3H", 3, 3, 3) + software
+             + struct.pack(f"<{n}I", *offsets) + struct.pack(f"<{n}I", *sizes))
+    return head + ifd + extra
 
 
 # The mantissa bits a merge keeps: a half float's ten (OpenEXR's precision,
@@ -79,7 +158,8 @@ def copy_metadata(source: Path, target: Path) -> None:
 
     ensure_on_path()
     cmd = ["exiftool", "-q", "-overwrite_original", "-TagsFromFile", str(source),
-                                "-EXIF:all", "--Orientation", "--MakerNotes", "-Orientation#=1",
+                                "-EXIF:all", "--Orientation", "--MakerNotes", "--ExifImageWidth",
+                                "--ExifImageHeight", "-Orientation#=1",
                                 str(target)]
     try:
         subprocess.run(cmd, capture_output=True, timeout=120)
@@ -132,8 +212,16 @@ def merge_set(catalog, set_id: int, extensions: list[str], progress=None) -> dic
     copy_metadata(ref_path, target)
 
     rel = target.relative_to(root).as_posix()
-    folder = found["folder"]
     say("adding it to the library")
+    adopt(catalog, set_id, rel, found["folder"], frames[reference]["filepath"], extensions)
+    return {"set": set_id, "filepath": rel, "aligned": result["aligned"], "frames": len(frames),
+            "shifts": [round(s, 1) for s in result["shifts"]], "seconds": round(time.time() - started, 1)}
+
+
+def adopt(catalog, set_id: int, rel: str, folder: str, frame: str, extensions: list[str]) -> None:
+    """File ``rel``, just written, in the catalog as the merge of set
+    ``set_id``, with the stars, flag, label and tags of its frame ``frame``."""
+    from catalog import sets
     from thumbnails.extract import get_exif_summary
 
     # Joined to its set before it is indexed: a thumbnail made the moment it is
@@ -143,7 +231,7 @@ def merge_set(catalog, set_id: int, extensions: list[str], progress=None) -> dic
     if catalog.db.get_photo(rel) is None:
         raise RuntimeError("The merge was written but could not be added to the library")
     # The set's marks, which every frame carries, onto the merge too.
-    ref_rec = catalog.db.get_photo(frames[reference]["filepath"])
+    ref_rec = catalog.db.get_photo(frame)
     if ref_rec is not None:
         catalog.db.set_rating(rel, ref_rec.rating)
         catalog.db.set_flag(rel, ref_rec.flag)
@@ -152,14 +240,16 @@ def merge_set(catalog, set_id: int, extensions: list[str], progress=None) -> dic
         if tags:
             catalog.db.set_photo_tags(rel, tags)
         catalog._sync_to_xmp(rel)
-    return {"set": set_id, "filepath": rel, "aligned": result["aligned"], "frames": len(frames),
-            "shifts": [round(s, 1) for s in result["shifts"]], "seconds": round(time.time() - started, 1)}
 
 
 # ── Jobs ─────────────────────────────────────────────────────────────
 
-def start(catalog, set_ids: list[int], extensions: list[str], on_done=None) -> str:
-    """Merge the sets one after another in the background; answers a job id."""
+def start(catalog, set_ids: list[int], extensions: list[str], on_done=None, work=None) -> str:
+    """Merge the sets one after another in the background; answers a job id.
+    ``work(catalog, set_id, extensions, progress)`` does one set (merge_set
+    when None; catalog/pano_stitch.py passes its own). Jobs of either kind
+    take turns: each holds several gigabytes while it runs."""
+    work = work or merge_set
     job_id = uuid.uuid4().hex[:12]
     state = {"id": job_id, "status": "running", "total": len(set_ids), "done": 0, "failed": 0,
              "current": None, "step": "", "merged": [], "errors": [], "started_at": time.time()}
@@ -170,7 +260,7 @@ def start(catalog, set_ids: list[int], extensions: list[str], on_done=None) -> s
             for set_id in set_ids:
                 state["current"] = set_id
                 try:
-                    out = merge_set(catalog, set_id, extensions, lambda m: state.__setitem__("step", m))
+                    out = work(catalog, set_id, extensions, lambda m: state.__setitem__("step", m))
                     state["merged"].append(out)
                 except Exception as e:
                     logger.exception(f"HDR merge of set {set_id} failed")

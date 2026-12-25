@@ -187,7 +187,8 @@ async def lifespan(app: FastAPI):
 
     set_negative_lookup(negative_for)
 
-    # A merged bracket borrows its middle frame's camera look (catalog/hdr_merge.py).
+    # A merged bracket or a stitched sweep borrows its middle frame's camera look
+    # (catalog/hdr_merge.py, catalog/pano_stitch.py).
     from export.engine import set_merge_lookup
 
     def merge_source(source: Path):
@@ -197,7 +198,7 @@ async def lifespan(app: FastAPI):
             rel = source.relative_to(Path(config.library_root)).as_posix()
         except ValueError:
             return None
-        if not rel.lower().endswith("-hdr.tif"):
+        if not rel.lower().endswith(sets.MERGE_SUFFIXES):
             return None
         found = sets.merge_source(db, rel)
         return Path(config.library_root) / found if found else None
