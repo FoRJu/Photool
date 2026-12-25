@@ -270,27 +270,29 @@ class CatalogService:
     # ── Rating operations (DB + XMP dual-write) ──────────────────
 
     def set_rating(self, filepath: str, rating: int) -> bool:
-        """Set star rating (0-5) and sync to XMP."""
-        rating = max(0, min(5, rating))
-        success = self.db.set_rating(filepath, rating)
-        if success:
-            self._sync_to_xmp(filepath)
-        return success
+        """Set star rating (0-5) and sync to XMP. A frame in a set
+        (catalog/sets.py) is culled with its set: every frame gets the mark."""
+        return self._mark_set(filepath, self.db.set_rating, max(0, min(5, rating)))
 
     def set_flag(self, filepath: str, flag: int) -> bool:
-        """Set flag (-1=reject, 0=none, 1=pick) and sync to XMP."""
-        flag = max(-1, min(1, flag))
-        success = self.db.set_flag(filepath, flag)
-        if success:
-            self._sync_to_xmp(filepath)
-        return success
+        """Set flag (-1=reject, 0=none, 1=pick) and sync to XMP, for the
+        frame's whole set if it is in one."""
+        return self._mark_set(filepath, self.db.set_flag, max(-1, min(1, flag)))
 
     def set_color_label(self, filepath: str, color: int) -> bool:
-        """Set color label (0-5) and sync to XMP."""
-        color = max(0, min(5, color))
-        success = self.db.set_color_label(filepath, color)
+        """Set color label (0-5) and sync to XMP, for the frame's whole set
+        if it is in one."""
+        return self._mark_set(filepath, self.db.set_color_label, max(0, min(5, color)))
+
+    def _mark_set(self, filepath: str, write, value) -> bool:
+        from catalog import sets
+
+        success = write(filepath, value)
         if success:
             self._sync_to_xmp(filepath)
+            for other in sets.members_of(self.db, filepath):
+                if other != filepath and write(other, value):
+                    self._sync_to_xmp(other)
         return success
 
     def toggle_flag(self, filepath: str, target_flag: int) -> int:
@@ -538,7 +540,12 @@ class CatalogService:
         the face behind would put the name back the next time the group is
         renamed or merged.
         """
+        from catalog import sets
+
         filepaths = [fp for fp in dict.fromkeys(filepaths) if fp and self.db.get_photo(fp)]
+        # A set (catalog/sets.py) is culled and tagged as one: the grid shows
+        # its cover, and what is done to the cover is done to every frame.
+        filepaths = list(dict.fromkeys(m for fp in filepaths for m in sets.members_of(self.db, fp)))
         for filepath in filepaths:
             if rating is not None:
                 self.db.set_rating(filepath, max(0, min(5, int(rating))))
@@ -596,8 +603,12 @@ class CatalogService:
         still being measured reports fewer bursts instead of wrong ones.
         """
         # A clip is never one frame of a burst.
-        records = [r for r in self.db.get_photos_in_folder(folder, **filters)
-                   if not is_video(r.extension)]
+        # A set (catalog/sets.py) is one photo here as in the grid: the three
+        # frames of a style bracket are identical, and not a burst to cull.
+        from catalog import sets
+
+        records = sets.fold([r for r in self.db.get_photos_in_folder(folder, **filters)
+                             if not is_video(r.extension)], sets.sets_in_folder(self.db, folder))
         measurements = self.db.list_photo_stats_for_folder(folder)
 
         members: list[dict] = []

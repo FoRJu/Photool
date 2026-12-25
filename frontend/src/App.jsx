@@ -64,6 +64,70 @@ class PanelBoundary extends Component {
   }
 }
 
+// ── Sets: brackets and sweeps drawn as one tile (backend catalog/sets.py) ──
+//
+// The catalog sends every frame, each frame of a set carrying ``set`` (its id,
+// kind, size, whether it is the cover). A set is folded to its cover unless it
+// has been opened, which puts its frames back in place, in the order shot.
+function foldSets(rows, expanded) {
+  return rows.filter((p) => !p.set || p.set.cover || (expanded && expanded.has(p.set.id)));
+}
+
+// ``filepaths`` with every other frame of their sets: what a mark on a set's
+// tile reaches (the server does the same).
+function setSiblings(rows, filepaths) {
+  const ids = new Set();
+  for (const p of rows) if (p.set && filepaths.includes(p.filepath)) ids.add(p.set.id);
+  const out = new Set(filepaths);
+  for (const p of rows) if (p.set && ids.has(p.set.id)) out.add(p.filepath);
+  return [...out];
+}
+
+// What each kind of set is called on its badge and in its hint.
+const SET_KINDS = {
+  exposure: { icon: "±", name: "exposure bracket", short: "EV" },
+  style: { icon: "◑", name: "style bracket", short: "looks" },
+  focus: { icon: "◎", name: "focus bracket", short: "focus" },
+  pano: { icon: "⇔", name: "panorama", short: "pano" },
+  other: { icon: "▣", name: "set", short: "set" },
+};
+
+// The badge on a set's tile: on the cover, how many frames and what kind,
+// and a click opens or closes the set; on an opened frame, what it varies by.
+function SetBadge({ photo, open, onToggle, onCover, onBreak }) {
+  const s = photo.set;
+  if (!s) return null;
+  const kind = SET_KINDS[s.kind] || SET_KINDS.other;
+  const from = s.source === "hand" ? "grouped by hand" : "marked by the camera";
+  if (!s.cover) {
+    return (
+      <div className="absolute top-7 left-1 flex items-center gap-1 z-[1]">
+        <span className="px-1 py-0.5 rounded bg-indigo-950/90 border border-indigo-500/60 text-indigo-100 text-[10px] leading-none whitespace-nowrap truncate max-w-[9rem]"
+          title={`A frame of this ${kind.name}`}>{s.value || `#${s.position + 1}`}</span>
+        {onCover && (
+          <button onClick={(e) => { e.stopPropagation(); onCover(photo); }} data-testid="set-make-cover"
+            className="px-1 py-0.5 rounded bg-neutral-900/85 border border-neutral-600 text-neutral-200 text-[10px] leading-none opacity-0 group-hover:opacity-100"
+            title="Show this frame on the set's tile">Cover</button>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="absolute top-7 left-1 flex items-center gap-1 z-[1]">
+      <button onClick={(e) => { e.stopPropagation(); onToggle?.(s.id); }} data-testid="set-badge"
+        className={`px-1.5 py-0.5 rounded text-[10px] leading-none border whitespace-nowrap truncate max-w-[11rem]
+          ${open ? "bg-indigo-500/90 border-indigo-300 text-black" : "bg-indigo-950/90 border-indigo-500/70 text-indigo-100"}`}
+        title={`${s.size} frames, one ${kind.name} (${from}). Stars, picks and rejects go to every frame. Click to ${open ? "fold it back to one tile" : "see its frames"}.`}
+      >{kind.icon} {s.size} {kind.short}{s.kind === "style" && s.value ? ` · ${s.value}` : ""}</button>
+      {open && onBreak && (
+        <button onClick={(e) => { e.stopPropagation(); onBreak(s.id); }} data-testid="set-break"
+          className="px-1 py-0.5 rounded bg-neutral-900/85 border border-neutral-600 text-neutral-300 text-[10px] leading-none hover:text-white"
+          title="Ungroup: these frames become photos of their own again. A camera's bracket stays ungrouped.">Ungroup</button>
+      )}
+    </div>
+  );
+}
+
 // ── Client-side pair filtering (for instant display before catalog loads) ──
 
 function _clientFilter(photos, filter) {
@@ -1214,7 +1278,7 @@ function ReferenceBadge({ filepath }) {
 }
 
 function SelectionBar({ photos, selected, tags, busy, message, selecting, onEdit, onBasket, onCollage, onSelectAll, onClear,
-  copied, onPaste, onUndoPaste, onMatch, onDouble, onSameMoment, onLook, onTurn }) {
+  copied, onPaste, onUndoPaste, onMatch, onDouble, onSameMoment, onLook, onTurn, onGroup = null }) {
   const pasteMode = usePasteAs();
   const reference = useMatchReference();
   const [tagDraft, setTagDraft] = useState("");
@@ -1321,6 +1385,21 @@ function SelectionBar({ photos, selected, tags, busy, message, selecting, onEdit
               : "Select 2 photos to lay one over the other"}
             className={`${btn} text-amber-200`}>◐ Double exposure</button>
         )}
+        {/* A panorama sweep, or a bracket the camera did not mark, as one
+            photo in the grid (catalog/sets.py). */}
+        {onGroup && (
+          <select value="" disabled={off || n < 2} data-testid="group-as-set"
+            onChange={(e) => { if (e.target.value) onGroup(e.target.value); }}
+            title={n < 2 ? "Select 2 or more photos to group them as one set"
+              : "These photos as one set: one tile in the grid, culled as one. A panorama sweep, or a bracket the camera did not mark."}
+            className="bg-neutral-800 border border-neutral-700 rounded px-1 py-1 text-xs text-indigo-200 disabled:opacity-40">
+            <option value="">⇔ Group as set…</option>
+            <option value="pano">Panorama</option>
+            <option value="exposure">Exposure bracket</option>
+            <option value="style">Style bracket</option>
+            <option value="other">Other set</option>
+          </select>
+        )}
         {onCollage && (
           <button disabled={busy || n < 2} onClick={onCollage} data-testid="make-collage"
             title={n < 2 ? "Select 2 or more photos for a collage" : n > 9 ? "A collage holds up to 9: the first 9 go in, and any of the rest can be swapped in" : "These photos as one picture: a story, a square or a print"}
@@ -1368,7 +1447,8 @@ function TagChips({ tags, max = 2, size = "text-[9px]" }) {
 
 // ── Image Grid (lazy loading) ───────────────────────────────────────
 
-function ImageGrid({ photos, folderPath, onSelect, onRate, basketSet, onToggleBasket, burstSizes, hintByPath, proposalByPath = null, onDevelop, onVersions = null, cellSize = THUMB_SIZES.M, selected = null, selecting = false, onPick = null }) {
+function ImageGrid({ photos, folderPath, onSelect, onRate, basketSet, onToggleBasket, burstSizes, hintByPath, proposalByPath = null, onDevelop, onVersions = null, cellSize = THUMB_SIZES.M, selected = null, selecting = false, onPick = null,
+  expandedSets = null, onToggleSet = null, onSetCover = null, onBreakSet = null }) {
   // Prefetch grid thumbnails for next batch as user scrolls
   const prefetchedRef = useRef(new Set());
   
@@ -1398,7 +1478,8 @@ function ImageGrid({ photos, folderPath, onSelect, onRate, basketSet, onToggleBa
           key={photo.filepath}
           className={`group relative rounded overflow-hidden cursor-pointer
             ${photo.flag === -1 && !isPicked ? "opacity-35" : ""}
-            ${isPicked ? "ring-2 ring-sky-400" : photo.flag === 1 ? "ring-2 ring-green-500/50" : ""}
+            ${isPicked ? "ring-2 ring-sky-400" : photo.flag === 1 ? "ring-2 ring-green-500/50"
+              : photo.set && expandedSets?.has(photo.set.id) ? "ring-2 ring-indigo-400/70" : ""}
           `}
         >
           <button
@@ -1461,6 +1542,9 @@ function ImageGrid({ photos, folderPath, onSelect, onRate, basketSet, onToggleBa
               title={`${photo.copies + 1} versions of this photo${photo.cover ? " — a copy is the one shown" : ""}. Click to see them side by side and choose which is shown.`}
             >{photo.cover ? "★" : "◫"} {photo.copies + 1}</button>
           )}
+
+          <SetBadge photo={photo} open={!!photo.set && !!expandedSets?.has(photo.set.id)}
+            onToggle={onToggleSet} onCover={onSetCover} onBreak={onBreakSet} />
 
           {isPicked && <div className="absolute inset-0 bg-sky-400/15 pointer-events-none" />}
           {onPick && (
@@ -4356,6 +4440,9 @@ function PhotoolApp({ access }) {
   // to this in memory, so the grid answers on the keystroke and a filter never
   // costs a request.
   const basePhotosRef = useRef([]);
+  // The sets opened in the grid (by id); every other set is drawn as its cover.
+  const expandedSetsRef = useRef(new Set());
+  const [expandedSets, setExpandedSets] = useState(() => new Set());
   // Bursts and hints are the only part of a filter change that needs the server.
   // Each refresh takes a sequence number: the newest one is the only one allowed
   // to draw, and the request it supersedes is cancelled instead of finished.
@@ -4539,7 +4626,7 @@ function PhotoolApp({ access }) {
   // change and a folder open cannot disagree about what the selection is.
   const applyFilter = useCallback((f) => {
     const all = _applyPendingEdits(basePhotosRef.current, pendingEditsRef.current);
-    setPhotos(_clientFilter(all, f));
+    setPhotos(_clientFilter(foldSets(all, expandedSetsRef.current), f));
     setCameras(folderCameras(basePhotosRef.current));
     setShown(f.hidden?.length ? shownCounts(all, f.hidden) : null);
   }, []);
@@ -4583,7 +4670,7 @@ function PhotoolApp({ access }) {
   // one asked with: indexing a folder takes seconds, and a camera or a filter
   // chosen meanwhile must not be undone by the redraw.
   const fetchPhotos = useCallback(async (folderPath, _f, allowEmpty) => {
-    const res = await fetch(`${API}/catalog/photos/${folderPath}`);
+    const res = await fetch(`${API}/catalog/photos/${folderPath}?sets=all`);
     const data = await res.json();
     if (data.photos && (allowEmpty || data.photos.length > 0)) {
       basePhotosRef.current = _applyPendingEdits(data.photos, pendingEditsRef.current);
@@ -4622,6 +4709,8 @@ function PhotoolApp({ access }) {
       setCullIndex(null);
       // The previous folder's bursts would otherwise badge this folder's frames.
       setBursts([]);
+      expandedSetsRef.current = new Set();
+      setExpandedSets(new Set());
       setBurstCoverage(null);
       setFolderHints(null);
       setResumeAt(null);
@@ -4638,7 +4727,7 @@ function PhotoolApp({ access }) {
         // read — so a folder never flashes back to zero stars while it indexes.
         const [filesData, catalogData, stateData] = await Promise.all([
           fetch(`${API}/library/files/${folderPath}`).then((r) => r.json()),
-          fetch(`${API}/catalog/photos/${folderPath}`).then((r) => r.json()).catch(() => ({})),
+          fetch(`${API}/catalog/photos/${folderPath}?sets=all`).then((r) => r.json()).catch(() => ({})),
           fetch(`${API}/catalog/folder-state/${folderPath}`).then((r) => r.json()).catch(() => ({})),
         ]);
         // Where the last visit stopped. Offered as a button rather than jumped
@@ -4663,6 +4752,7 @@ function PhotoolApp({ access }) {
             camera: prev.camera || "", lens: prev.lens || "", focal_length: prev.focal_length || "",
             aperture: prev.aperture || "", shutter_speed: prev.shutter_speed || "", iso: prev.iso || "",
             capture_date: prev.capture_date || "", dimensions: prev.dimensions || "",
+            set: prev.set || null,
           };
         });
         // In the catalog's order (when each was taken) from the first draw, so
@@ -4686,6 +4776,14 @@ function PhotoolApp({ access }) {
           indexedFoldersRef.current.add(folderPath);
           refreshCards();
           await fetchPhotos(folderPath, f, true);
+          // The camera's brackets (catalog/sets.py): files not read yet are
+          // read once, and the grid is drawn again only if a set changed.
+          fetch(`${API}/catalog/sets/scan`, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ folder: folderPath }),
+          }).then((r) => r.json()).then((out) => {
+            if (out?.changed) fetchPhotos(folderPath, filterRef.current, true);
+          }).catch(() => {});
           const statsRes = await fetch(`${API}/catalog/stats/${folderPath}`);
           setFolderStats(await statsRes.json());
           // After indexing, because both are only as good as the measurements
@@ -5011,10 +5109,15 @@ function PhotoolApp({ access }) {
       // Remember the edit locally as well: a folder that is still indexing
       // refetches its list when indexing finishes, and that snapshot can predate
       // this write, which would make the star go dark again a second later.
-      const edits = pendingEditsRef.current.get(filepath) || {};
-      edits[field] = value;
-      pendingEditsRef.current.set(filepath, edits);
-      setPhotos((prev) => prev.map((p) => p.filepath === filepath ? { ...p, [field]: value } : p));
+      // A set is culled as one (the server marks every frame), so every frame
+      // of it held here takes the mark too.
+      const marked = new Set(setSiblings(basePhotosRef.current, [filepath]));
+      for (const fp of marked) {
+        const edits = pendingEditsRef.current.get(fp) || {};
+        edits[field] = value;
+        pendingEditsRef.current.set(fp, edits);
+      }
+      setPhotos((prev) => prev.map((p) => marked.has(p.filepath) ? { ...p, [field]: value } : p));
       try {
         const body = { filepath };
         body[field] = value;
@@ -5098,8 +5201,8 @@ function PhotoolApp({ access }) {
       const fields = ["rating", "flag", "color_label"].filter((f) => change[f] !== undefined);
       const add = change.add_tags || [];
       const remove = (change.remove_tags || []).map((t) => t.toLowerCase());
-      const wanted = new Set(filepaths);
-      for (const fp of filepaths) {
+      const wanted = new Set(setSiblings(basePhotosRef.current, filepaths));
+      for (const fp of wanted) {
         const edits = pendingEditsRef.current.get(fp) || {};
         for (const f of fields) edits[f] = change[f];
         pendingEditsRef.current.set(fp, edits);
@@ -5126,6 +5229,60 @@ function PhotoolApp({ access }) {
       if (selectedFolder) refreshFolderStats(selectedFolder);
     } catch { setPickMessage("The backend is not reachable"); } finally { setPickBusy(false); }
   }, [photos, picked, selectedFolder, loadTags]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Sets (catalog/sets.py). Opening one is only a way of looking, so it is
+  // held here; grouping, ungrouping and the cover are the catalog's.
+  const toggleSet = useCallback((id) => {
+    const next = new Set(expandedSetsRef.current);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    expandedSetsRef.current = next;
+    setExpandedSets(next);
+    applyFilter(filterRef.current);
+  }, [applyFilter]);
+
+  const reloadSets = useCallback(async () => {
+    if (selectedFolder) await fetchPhotos(selectedFolder, filterRef.current, true);
+  }, [selectedFolder, fetchPhotos]);
+
+  const breakSet = useCallback(async (id) => {
+    try {
+      await fetch(`${API}/catalog/sets/${id}`, { method: "DELETE" });
+      const next = new Set(expandedSetsRef.current); next.delete(id);
+      expandedSetsRef.current = next; setExpandedSets(next);
+      await reloadSets();
+    } catch { /* the set stays as it was */ }
+  }, [reloadSets]);
+
+  const coverSet = useCallback(async (photo) => {
+    if (!photo?.set) return;
+    try {
+      await fetch(`${API}/catalog/sets/${photo.set.id}/cover`, {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filepath: photo.filepath }),
+      });
+      await reloadSets();
+    } catch { /* the cover stays as it was */ }
+  }, [reloadSets]);
+
+  // The selected photos as one set, in the order they were taken: a panorama
+  // sweep, or a bracket the camera did not mark.
+  const groupPicked = useCallback(async (kind) => {
+    const filepaths = photos.filter((p) => picked.has(p.filepath)).map((p) => p.filepath);
+    if (filepaths.length < 2) return;
+    setPickBusy(true);
+    setPickMessage("");
+    try {
+      const res = await fetch(`${API}/catalog/sets`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filepaths, kind }),
+      });
+      const out = await res.json();
+      if (!res.ok) { setPickMessage(out.detail || "Not grouped"); return; }
+      setPicked(new Set()); setPicking(false);
+      await reloadSets();
+      setPickMessage(`${out.members.length} photos grouped as one ${(SET_KINDS[kind] || SET_KINDS.other).name}`);
+    } catch { setPickMessage("The backend is not reachable"); } finally { setPickBusy(false); }
+  }, [photos, picked, reloadSets]);
 
   const basketPicked = useCallback(async () => {
     const items = photos.filter((p) => picked.has(p.filepath))
@@ -6042,7 +6199,8 @@ function PhotoolApp({ access }) {
                     cellSize={phone ? PHONE_CELL : THUMB_SIZES[thumbSize] || THUMB_SIZES.M}
                     hintByPath={hintsWithEyes}
                     proposalByPath={proposals}
-                    selected={picked} selecting={picking} onPick={pickPhoto} />
+                    selected={picked} selecting={picking} onPick={pickPhoto}
+                    expandedSets={expandedSets} onToggleSet={toggleSet} onSetCover={coverSet} onBreakSet={breakSet} />
                 )}
               </>
             )}
@@ -6057,6 +6215,7 @@ function PhotoolApp({ access }) {
             copied={clipboard} onPaste={pastePicked} onUndoPaste={pasteUndo ? undoPaste : null}
             onLook={lookPicked}
             onTurn={turnPicked}
+            onGroup={selectedFolder ? groupPicked : null}
             onMatch={() => setMatching(true)}
             onDouble={() => {
               // In the order they were selected: the first is the one that keeps the copy.
