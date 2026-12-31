@@ -2,6 +2,7 @@
 # Run Photool on macOS or Linux: the same as serve.bat on Windows. Builds the page
 # when it is missing, then serves the page and the API at http://localhost:8000.
 #   ./serve.sh            start; Ctrl+C stops it
+#   ./serve.sh setup      ask for the settings again first, in the browser
 #   ./serve.sh rebuild    build the page again first (after updating the code)
 set -e
 cd "$(dirname "$0")"
@@ -39,4 +40,5 @@ fi
 
 echo "[3/3] Starting at http://localhost:8000 - Ctrl+C stops it."
 cd backend
+if [ "$1" = "setup" ]; then exec "$PY" serve.py --setup; fi
 exec "$PY" serve.py

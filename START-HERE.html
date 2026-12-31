@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Photool: start here</title>
+<style>
+  :root { color-scheme: light dark; --bg: #fff; --fg: #1c1917; --dim: #57534e; --line: #d6d3d1; --soft: #f5f5f4; --accent: #b45309; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0f0f0f; --fg: #f5f5f4; --dim: #a8a29e; --line: #3a3734; --soft: #1b1a19; --accent: #fbbf24; } }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 17px/1.6 "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 740px; margin: 0 auto; padding: 36px 20px 80px; }
+  h1 { font-size: 30px; line-height: 1.2; margin: 0 0 8px; }
+  h2 { font-size: 23px; margin: 46px 0 8px; padding-top: 18px; border-top: 1px solid var(--line); }
+  h3 { font-size: 18px; margin: 24px 0 4px; }
+  a { color: var(--accent); } li { margin-bottom: 7px; } .dim { color: var(--dim); }
+  code { background: var(--soft); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-size: 15px; }
+  table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 16px; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line); }
+  .note { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; margin: 16px 0; }
+  details { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; margin: 8px 0; }
+  summary { cursor: pointer; font-weight: 600; } details > :last-child { margin-bottom: 4px; }
+  .scroll { overflow-x: auto; }
+</style>
+</head>
+<body>
+<main>
+<h1>Photool: start here</h1>
+<p>Photool sorts, edits and exports the photos on your computer. It opens in your web browser, but it runs on your own
+  computer: your photos are not uploaded, and there is no account.</p>
+<ul>
+  <li><a href="#install">Install it on Windows</a></li>
+  <li><a href="#first">The first few minutes</a></li>
+  <li><a href="#phone">Open it on a phone or tablet at home</a></li>
+  <li><a href="#away">Open it away from home</a></li>
+  <li><a href="#service">Keep it running all the time</a></li>
+  <li><a href="#update">Update, change settings, or remove it</a></li>
+  <li><a href="#trouble">When something doesn't work</a></li>
+  <li><a href="#mac">Mac and Linux</a></li>
+</ul>
+
+<h2 id="install">Install it on Windows</h2>
+<p><b>You need:</b> Windows 10 or 11 (64-bit), an internet connection, and about 3 GB free on drive C:. A graphics
+  card is not needed, but makes some edits faster.</p>
+<ol>
+  <li><b>Unpack the ZIP.</b> Right-click the file you downloaded, choose <b>Extract All</b>, and pick a folder where
+    Photool can stay, such as <code>C:\Photool</code>. Avoid OneDrive, and don't run it from inside the ZIP.</li>
+  <li><b>Open the new folder and double-click <code>setup.bat</code>.</b> Windows may show the name as just
+    <code>setup</code>, of type “Windows Batch File”.</li>
+  <li><b>If you see “Windows protected your PC”</b>, choose <b>More info</b>, then <b>Run anyway</b>. Windows says this
+    about small programs it hasn't seen often. Only do it for a copy you downloaded from Photool's own GitHub page.</li>
+  <li><b>Wait for it to finish,</b> usually a few minutes, longer on a slow connection. It installs three free programs if you don't have them:
+    Python, Node.js and ExifTool. If Windows asks for permission, choose <b>Yes</b>.</li>
+  <li><b>Answer the questions in your browser.</b> A page opens and asks where your photos are, which extra features
+    you want, whether other devices may connect, and whether Photool should start by itself.</li>
+</ol>
+<p>After that, open Photool with the icon on your desktop.</p>
+
+<h3>Which folder should I choose?</h3>
+<p>The main folder that holds all your photos, with the year or event folders inside it. If you use Lightroom, choose
+  the folder Lightroom imports into. It can be on another drive, such as <code>D:\Photos</code>. Photool
+  never changes your photo files. It adds small <code>.xmp</code> files beside photos you rate or edit, and a
+  <code>.photomanager</code> folder for its own records and thumbnails.</p>
+<p>Allow about 0.6 GB for thumbnails for every 1,000 photos. If the drive is an external one, plug it in before you
+  open Photool.</p>
+
+<h3>What does “non-commercial” mean?</h3>
+<p>Photool itself is free for any use. A few of the extra features rely on models made by others, who allow only
+  non-commercial use: grouping people by face, and selecting the sky, people, hair, skin and clothes. If you are paid
+  for your photography, say so when setup asks. Photool then leaves those models out, and groups faces with a
+  freely licensed one.</p>
+
+<h2 id="first">The first few minutes</h2>
+<ul>
+  <li><b>Library</b> shows the folders you already have. Click one to open it. Thumbnails fill in over a while; you can
+    start straight away.</li>
+  <li><b>Import</b> copies photos from a memory card. Put the card in and it appears there.</li>
+  <li><b>Rate</b> an open photo with the keys <code>1</code> to <code>5</code>, reject it with <code>X</code>, and move with the
+    arrow keys.</li>
+  <li><b>Edit</b> it with <code>D</code>. Your original is never changed, so you can always go back.</li>
+  <li><b>Export</b> makes JPEG copies to share. Add photos to the basket with <code>B</code> first.</li>
+</ul>
+<p>Every feature is explained in <a href="https://github.com/FoRJu/Photool/blob/main/docs/guide.md">the full guide</a>.</p>
+
+<h2 id="phone">Open it on a phone or tablet at home</h2>
+<p>Your computer must be on, with Photool running, and the phone on the same Wi-Fi.</p>
+<ol>
+  <li>If you chose “Only this computer” during setup, double-click <code>settings.bat</code> in the Photool folder and
+    change it. Then right-click Photool's icon by the clock and choose <b>Restart</b>.</li>
+  <li>If Windows asks about the firewall, tick <b>Private networks</b> only and choose <b>Allow</b>.</li>
+  <li>In Photool on your computer, open <b>Devices</b>. It shows the address to use, such as
+    <code>http://192.168.1.20:8000</code>.</li>
+  <li>Type that address into the phone's browser, and tap <b>Ask to join</b>. Six digits appear.</li>
+  <li>The same digits appear at the top of Photool on your computer. Click <b>Approve</b>.</li>
+</ol>
+<p>To make it look like an app, use the phone browser's <b>Add to Home Screen</b>. You can remove a device under
+  <b>Devices</b> at any time.</p>
+<p class="note"><b>The page doesn't load on the phone?</b> Double-click <code>allow-network.bat</code> in the Photool folder and
+  choose <b>Yes</b>. It lets Photool through Windows Firewall on private networks, and tells you if Windows
+  treats your home Wi-Fi as public.</p>
+
+<h2 id="away">Open it away from home</h2>
+<p>Use <a href="https://tailscale.com/download">Tailscale</a>, a separate app that is free for personal use. It makes a
+  private, encrypted link between your own devices. Don't open a port on your router for Photool.</p>
+<ol>
+  <li>Install Tailscale on your computer and your phone, and sign in to both with the same account.</li>
+  <li>On the computer, right-click the Start button, choose <b>Terminal</b>, type
+    <code>tailscale serve --bg 8000</code> and press Enter. (If the address on the <b>Devices</b> page ends in another number,
+    use that one.)</li>
+  <li>The first time, it may show a link for turning on HTTPS. Open the link, agree, and run the command again.</li>
+  <li>It prints an address ending in <code>.ts.net</code>. Open that on your phone, with Tailscale switched on, and
+    approve the phone as above.</li>
+</ol>
+<p>Tailscale remembers this after a restart. It also works at home, and doesn't need the home-network setting or the
+  firewall step. To undo it, run <code>tailscale serve --https=443 off</code>.</p>
+
+<h2 id="service">Keep it running all the time</h2>
+<div class="scroll"><table>
+  <tr><th>You want</th><th>Do this</th></tr>
+  <tr><td>To open it when you need it</td><td>Nothing. Use the desktop icon.</td></tr>
+  <tr><td>It ready whenever you're signed in<br><span class="dim">Best for most people</span></td>
+    <td>Tick “Start Photool when I sign in” in <code>settings.bat</code>. It has an icon by the clock.</td></tr>
+  <tr><td>It running as soon as the computer is on, with nobody signed in<br><span class="dim">For a computer that serves the family's
+    photos</span></td><td>Double-click <code>service.bat</code>, press <b>1</b>, and choose <b>Yes</b>.</td></tr>
+</table></div>
+<h3>About running it as a service</h3>
+<ul>
+  <li>It uses Windows' own Task Scheduler, where it is listed as <b>Photool</b>. Your password is not asked for or
+    stored.</li>
+  <li>There is no icon by the clock. To control it, open Terminal in the Photool folder and run
+    <code>.\service.bat stop</code>, <code>start</code>, <code>status</code> or <code>remove</code>.</li>
+  <li>After changing settings, run <code>.\service.bat stop</code> and then <code>.\service.bat start</code>.</li>
+  <li>The photos must be on a drive in or plugged into this computer. A service like this can't reach a network drive;
+    use “when I sign in” for that.</li>
+  <li>A sleeping computer can't be reached. To allow it any time, set <b>Settings &gt; System &gt; Power</b> to never sleep
+    when plugged in.</li>
+</ul>
+
+<h2 id="update">Update, change settings, or remove it</h2>
+<ul>
+  <li><b>Change settings:</b> double-click <code>settings.bat</code>.</li>
+  <li><b>Update:</b> quit Photool, download the new ZIP, extract it over the old folder (choose
+    <b>Replace</b>), and run <code>setup.bat</code> again. Your settings, ratings and edits are kept.</li>
+  <li><b>Remove it:</b> run <code>startup.bat remove</code> and <code>service.bat remove</code> if you used them, quit Photool,
+    then delete the Photool folder, the <code>photool-env</code> folder in your user folder, and the two shortcuts. Your photos
+    stay. Keep <code>.photomanager</code> inside your photo folder if you may come back: it holds your ratings and edits.</li>
+</ul>
+
+<h2 id="trouble">When something doesn't work</h2>
+<details><summary>Setup stopped with a message</summary>
+  <p>Do what the message says, then run <code>setup.bat</code> again. It keeps what is already done. If the packages couldn't be
+    installed, the details are in <code>photool-env\setup.log</code> in your user folder.</p></details>
+<details><summary>The page says it can't connect</summary>
+  <p>Photool isn't running. Open it with the desktop icon and wait a minute. The first start after an update takes
+    longer.</p></details>
+<details><summary>I double-clicked the icon and nothing happened</summary>
+  <p>Give it a minute, then double-click <code>serve.bat</code> in the Photool folder. It starts Photool in a window that shows
+    what is wrong.</p></details>
+<details><summary>My photos are missing</summary>
+  <p>Check that the drive is plugged in. If its letter changed, run <code>settings.bat</code> and choose the folder again.</p></details>
+<details><summary>My pictures are in OneDrive</summary>
+  <p>In File Explorer, right-click the photo folder and choose <b>Always keep on this device</b>. Otherwise photos must
+    download before they can be shown. Photool then keeps its own records outside OneDrive, on this computer.</p></details>
+<details><summary>Asking for help</summary>
+  <p>Open an issue on <a href="https://github.com/FoRJu/Photool/issues">GitHub</a> with what you did and what you saw. The log is
+    <code>serve.log</code> in the <code>.photomanager</code> folder. It can contain folder names, so read it before you share it.</p></details>
+
+<h2 id="mac">Mac and Linux</h2>
+<p>These are less tested, and need the Terminal app. On a Mac, install <a href="https://brew.sh">Homebrew</a>, then run
+  these in the Photool folder:</p>
+<p><code>brew install python@3.12 node exiftool</code><br><code>./setup.sh</code><br><code>./serve.sh</code></p>
+<p>Your browser opens and asks the same questions. Change them later with <code>./serve.sh setup</code>. More details are in
+  <a href="https://github.com/FoRJu/Photool/blob/main/docs/setup.md">the setup notes</a>.</p>
+</main>
+</body>
+</html>

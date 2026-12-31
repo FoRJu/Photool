@@ -79,23 +79,34 @@ Silicon GPU and Neural Engine on a Mac (Core ML).
 
 ## Getting started
 
-You need Python 3.11+, Node.js 18+, and ideally [ExifTool](https://exiftool.org).
+**Windows, no experience needed:**
+
+1. On this page, choose **Code → Download ZIP**. Right-click the ZIP and choose
+   **Extract All**.
+2. In the new folder, double-click **`setup.bat`**. It installs what's missing
+   (Python, Node.js, ExifTool) and puts a Photool icon on your desktop.
+3. Your browser opens and asks where your photos are and what you'd like to use.
+
+**`START-HERE.html`** in the same folder explains each step, using Photool from a
+phone, and keeping it running all the time. Double-click it to read it.
+
+**macOS / Linux, or with git** (needs Python 3.11+, Node.js 18+, and ideally
+[ExifTool](https://exiftool.org)):
 
 ```sh
 git clone https://github.com/FoRJu/Photool.git
 cd Photool
-setup.bat              # macOS / Linux: ./setup.sh
-# edit backend/config.yaml: set library_root to your photo folder
-serve.bat              # macOS / Linux: ./serve.sh
+./setup.sh             # Windows: setup.bat
+./serve.sh             # Windows: the desktop icon, or serve.bat
 ```
 
-Then open **http://localhost:8000**.
-
-The full walk-through, covering every setting, starting at login, other devices,
-updating and moving to a new computer, is in **[docs/setup.md](docs/setup.md)**.
+Every setting, updating and moving to a new computer are in
+**[docs/setup.md](docs/setup.md)**.
 
 ## Documentation
 
+- **`START-HERE.html`:** installing and first steps, for people new to this. Open
+  it from the downloaded folder.
 - **[docs/setup.md](docs/setup.md):** installing and configuring it on a new
   computer.
 - **[docs/guide.md](docs/guide.md):** how each feature works and why, with the
@@ -119,6 +130,9 @@ use.** In particular, the ArcFace weights (InsightFace) and SegFormer (NVIDIA)
 are released for non-commercial use only. SAM 3 is under Meta's SAM License,
 which is not an open-source licence; it is fetched only if you choose it and agree to it.
 
+Setup asks whether you're paid for your photography. If you are, it sets
+`noncommercial_models: false`, and the ArcFace and SegFormer weights are never fetched.
+
 | Used for | Model | Source |
 |---|---|---|
 | Finding faces | YuNet | OpenCV model zoo |
@@ -129,6 +143,7 @@ which is not an open-source licence; it is fetched only if you choose it and agr
 | Sky and people masks | SegFormer-B0 (ADE20K) | Hugging Face, `Xenova/segformer-b0-finetuned-ade-512-512` |
 | Parts of people (hair, skin, eyes, lips, clothes) | SegFormer-B5 face parsing (CelebAMask-HQ), SegFormer-B2 human parsing (ATR), if chosen | Hugging Face, `jonathandinu/face-parsing`, `mattmdjaga/segformer_b2_clothes` |
 | Object masks | SAM 2.1 Hiera base+ (Apache-2.0); SAM 3 if chosen (SAM License), our ONNX export of Meta's weights | Hugging Face, `onnx-community/sam2.1-hiera-base-plus-ONNX`, `wW-Ww/sam3-ONNX` |
+| Edges of masks | ViTMatte-S (Apache-2.0), MODNet (Apache-2.0) | Hugging Face, `Xenova/vitmatte-small-composition-1k`, `Xenova/modnet` |
 | Depth (lens blur, depth masks) | Depth Anything 3 Mono Large, 4-bit (Apache-2.0); Depth Anything V2 Small (Apache-2.0) without a graphics card or as backup | Hugging Face, `Jens-Duttke/Depth-Anything-3-MONO-ONNX`, `onnx-community/depth-anything-v2-small` |
 | Place names | GeoNames `cities5000` | geonames.org (CC BY 4.0) |
 

@@ -4,10 +4,12 @@ Run Photool for this computer *and* the other devices in the house.
     cd backend && python serve.py                 # in a console window
     cd backend && pythonw serve.py --background   # no window: what Windows starts at login
 
-It listens on every network interface at ``port`` (8000 by default), serves the
-built page and the API from one address, and refuses everything from the network
-unless ``lan_access: true`` is in config.yaml — and then only to devices you have
-paired (see docs/guide.md, "Other computers"). With ``tls_cert`` and ``tls_key`` set it
+It serves the built page and the API from one address, at ``port`` (8000 by
+default): to this computer only, unless ``lan_access: true`` is in config.yaml.
+Then it listens on every network interface, and answers only the devices you have
+paired (see docs/guide.md, "Other computers"). With no library folder set yet it
+asks for the settings in the browser first (first_run.py); ``--setup`` asks again,
+and ``--open`` shows the page in the browser, starting Photool if it isn't running. With ``tls_cert`` and ``tls_key`` set it
 speaks HTTPS.
 
 Before it starts, the page is rebuilt when the app's source is newer than the
@@ -38,7 +40,9 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
+import webbrowser
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -141,6 +145,29 @@ def already_running(port: int) -> bool:
         return False
 
 
+def _open_when_ready(url: str, port: int, seconds: float = 300) -> threading.Thread:
+    """Show the page once the server answers (the first start builds it, so that
+    can take a minute or two)."""
+    def wait():
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if already_running(port):
+                webbrowser.open(url)
+                return
+            time.sleep(0.5)
+
+    thread = threading.Thread(target=wait, name="open-page", daemon=True)
+    thread.start()
+    return thread
+
+
+def first_run(again: bool = False) -> int:
+    """Ask for the settings in the browser (first_run.py), in a process of its own:
+    this one may be the watcher, which stays small."""
+    command = [sys.executable, str(Path(__file__).resolve().parent / "first_run.py")]
+    return subprocess.call(command + (["--again"] if again else []), creationflags=0 if sys.stdout else _NO_WINDOW)
+
+
 def _log_to_file(config) -> Path:
     """Send print() and the server's own logging to serve.log beside the catalog."""
     path = Path(config.db_path).parent / "serve.log"
@@ -240,10 +267,26 @@ def main(argv=None) -> int:
     # config.yaml is read from the working folder, and a login item (login_item.py)
     # may start this from anywhere.
     os.chdir(Path(__file__).resolve().parent)
+    asked_open, asked_setup = "--open" in argv, "--setup" in argv
+    argv = [a for a in argv if a not in ("--open", "--setup")]     # once, not at every restart
     config = load_config()
     background = "--background" in argv or sys.stdout is None
     worker = "--worker" in argv
+    if (asked_setup or not config.library_root.strip()) and not worker:
+        ended = first_run(again=asked_setup and bool(config.library_root.strip()))
+        if ended != 0:
+            # Not finished, shown in a page already open, or Photool is running
+            # and takes the new settings when it is restarted.
+            return 1 if ended == 1 else 0
+        config = load_config()
+        asked_open = False               # the setup page goes on to the app itself
     port = int(config.port)
+    if asked_open:
+        url = f"{'https' if config.tls_cert and config.tls_key else 'http'}://localhost:{port}"
+        if already_running(port):
+            webbrowser.open(url)
+            return 0
+        _open_when_ready(url, port)
     if background and os.name == "nt" and not worker:
         if already_running(port):
             return 0
@@ -264,12 +307,17 @@ def main(argv=None) -> int:
         print("lan_access is off in config.yaml: other devices will be refused.")
         print("Set `lan_access: true` to let paired devices in.")
     scheme = "https" if (config.tls_cert and config.tls_key) else "http"
-    for address in _addresses():
+    addresses = _addresses() if config.lan_access else []
+    for address in addresses:
         print(f"  On another device:  {scheme}://{address}:{port}")
     print(f"  On this computer:   {scheme}://localhost:{port}")
     import uvicorn
 
-    options = dict(host="0.0.0.0", port=port, proxy_headers=False, timeout_graceful_shutdown=GRACEFUL_SECONDS)
+    # Only this computer, unless other devices were allowed: nothing is offered to
+    # the network, and Windows Firewall has nothing to ask about. `tailscale serve`
+    # reaches the loopback address too.
+    host = "0.0.0.0" if config.lan_access else "127.0.0.1"
+    options = dict(host=host, port=port, proxy_headers=False, timeout_graceful_shutdown=GRACEFUL_SECONDS)
     if scheme == "https":
         options.update(ssl_certfile=config.tls_cert, ssl_keyfile=config.tls_key)
     if log is not None:
@@ -286,7 +334,7 @@ def main(argv=None) -> int:
             server = uvicorn.Server(uvicorn.Config("main:app", **options))
             codes = {"quit": 0, "restart": RESTART_EXIT}
             ended = tray.run(server, f"{scheme}://localhost:{port}",
-                             [f"{scheme}://{a}:{port}" for a in _addresses()], log, argv,
+                             [f"{scheme}://{a}:{port}" for a in addresses], log, argv,
                              watched=worker,
                              force_exit=(lambda how: os._exit(codes[how])) if worker else None)
             if worker:

@@ -2,3 +2,4 @@
 # CRLF to run on Windows, whatever core.autocrlf the checkout has.
 *.sh  text eol=lf
 *.bat text eol=crlf
+*.ps1 text eol=crlf

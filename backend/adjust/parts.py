@@ -45,6 +45,7 @@ MODELS = {
             "758b82e15a0178c9db39c1ff666a8b56e3a550c8/onnx/model.onnx",
         sha256="6d4e67af60ff78184745ebf74cc15163c0adc27d45cdeba31e3a03d1096fb8c3",
         size=340316611,
+        noncommercial=True,
     ),
     "body": ModelSpec(
         name=f"{FOLDER}/human_parsing.onnx",
@@ -52,6 +53,7 @@ MODELS = {
             "584abc1e1d260e23c0fc627c5217a09b2b461046/onnx/model.onnx",
         sha256="a93a8dac171b5c1fcc53632a8bfc180bfd9759ea69a3e207451bb07f76add54f",
         size=110039290,
+        noncommercial=True,
     ),
 }
 DOWNLOAD_MB = round(sum(s.size for s in MODELS.values()) / 1e6)
