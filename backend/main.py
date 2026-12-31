@@ -257,12 +257,21 @@ async def lifespan(app: FastAPI):
     from export.jobs import EXPORT_DIR
 
     # Exports were indexed as photographs once (every exported frame counted
-    # twice); they are not now, and what was indexed then is forgotten.
-    steps.step("forgetting indexed exports")
+    # twice); they are not now, and what was indexed then is forgotten. Off the
+    # startup path: the page need not wait for a look through a large catalog.
+    steps.step("starting the indexed exports clean-up")
+    import threading
+
+    def forget_exports():
+        try:
+            forgotten = db.forget_folder_tree(EXPORT_DIR)
+            if forgotten:
+                print(f"[startup] Exports are not library photos: forgot {forgotten} indexed export(s)")
+        except Exception as exc:  # tried again at the next start
+            print(f"[startup] Forgetting indexed exports failed: {exc}")
+
     if db.writable:
-        forgotten = db.forget_folder_tree(EXPORT_DIR)
-        if forgotten:
-            print(f"[startup] Exports are not library photos: forgot {forgotten} indexed export(s)")
+        threading.Thread(target=forget_exports, name="forget-exports", daemon=True).start()
 
     steps.step("starting the camera data reader")
     exif_fill.wake(config.library_root, db)
@@ -279,8 +288,6 @@ async def lifespan(app: FastAPI):
     # Faces drawn on a cropped photo before issue #37 were kept on the cropped
     # picture: moved onto the frame, once, off the request path.
     steps.step("starting the drawn-faces repair")
-    import threading
-
     from faces.service import repair_drawn_on_edits
 
     threading.Thread(target=repair_drawn_on_edits, name="drawn-faces",

@@ -43,6 +43,18 @@ def test_forgetting_a_folder_tree_clears_every_table_and_nothing_beside_it(tmp_p
             assert all(not r[0].lower().startswith("export/") for r in rows), table
 
 
+def test_looking_for_exports_reads_only_the_indexes(tmp_path):
+    """The look through every table at each start: with the faces' pictures in it,
+    a table is hundreds of MB; its index on the path is a few."""
+    db = CatalogDB(str(tmp_path / "catalog.db"))
+    with db._connect() as conn:
+        existing = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        for table in set(db._PER_PHOTO) & existing:
+            plan = conn.execute(f"EXPLAIN QUERY PLAN SELECT DISTINCT filepath FROM {table} "
+                                "WHERE lower(filepath) LIKE 'export/%'").fetchall()
+            assert "COVERING INDEX" in plan[0]["detail"], (table, plan[0]["detail"])
+
+
 def test_indexing_skips_the_export_folder(tmp_path):
     root = tmp_path / "lib"
     for folder in ("export/Parade", "2026/2026-10-17"):
