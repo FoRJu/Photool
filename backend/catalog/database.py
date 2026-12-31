@@ -2968,19 +2968,28 @@ class CatalogDB:
     def forget_folder_tree(self, folder: str) -> int:
         """Forget every photograph under ``folder`` (the folder and everything in
         it), in every table, matched without case as Windows matches paths. The
-        files are not touched. Returns how many photographs were forgotten."""
+        files are not touched. Returns how many photographs were forgotten.
+
+        What to forget is looked up first, which each table's index on the path
+        answers alone. A DELETE that matches without case reads the whole table,
+        faces and all: hundreds of MB, minutes on a slow drive, to find nothing."""
         prefix = folder.strip("/").lower()
         if not prefix:
             raise ValueError("Refusing to forget the whole library")
         like = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"
         with self._connect() as conn:
             existing = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-            count = conn.execute(
-                "SELECT COUNT(*) FROM photos WHERE lower(filepath) LIKE ? ESCAPE '\\'", (like,)
-            ).fetchone()[0]
+            count = 0
             for table in self._PER_PHOTO:
-                if table in existing:
-                    conn.execute(f"DELETE FROM {table} WHERE lower(filepath) LIKE ? ESCAPE '\\'", (like,))
+                if table not in existing:
+                    continue
+                paths = conn.execute(
+                    f"SELECT DISTINCT filepath FROM {table} WHERE lower(filepath) LIKE ? ESCAPE '\\'", (like,)
+                ).fetchall()
+                if paths:
+                    conn.executemany(f"DELETE FROM {table} WHERE filepath = ?", [(r[0],) for r in paths])
+                if table == "photos":
+                    count = len(paths)
             for table in self._PER_FOLDER:
                 if table in existing:
                     conn.execute(
