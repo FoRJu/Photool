@@ -415,7 +415,14 @@ async def pair_deny(request_id: str, request: Request):
 
 @router.get("/auth/devices")
 async def devices(request: Request):
-    return {"devices": _store(request).list_devices()}
+    # Where another device finds this computer: the address to type into it.
+    from serve import _addresses
+
+    config = request.app.state.config
+    secure = bool(getattr(config, "tls_cert", "") and getattr(config, "tls_key", ""))
+    port = int(getattr(config, "port", 8000))
+    return {"devices": _store(request).list_devices(), "port": port,
+            "addresses": [f"{'https' if secure else 'http'}://{a}:{port}" for a in _addresses()]}
 
 
 @router.delete("/auth/devices/{device_id}")

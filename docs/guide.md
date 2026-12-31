@@ -1711,8 +1711,9 @@ params=SomeModel)` in `backend/commands/`. Its docstring is what the agent reads
 The album can be opened from a laptop, a tablet or a phone in the house — but
 only from devices you have **paired**, never from "anything on the Wi-Fi".
 
-1. On the computer that holds the library, put `lan_access: true` in
-   `backend/config.yaml` and double-click **`serve.bat`** (on Windows). It
+1. On the computer that holds the library, turn network access on with
+   **`settings.bat`** (`./serve.sh setup` elsewhere), or put `lan_access: true` in
+   `backend/config.yaml`, and double-click **`serve.bat`** (on Windows). It
    installs any missing packages, builds the page the first time, and prints
    the address to open on the other device, e.g. `http://192.168.1.12:8000`.
    Leave its window open; closing it stops the server. After updating the code
@@ -1722,10 +1723,9 @@ only from devices you have **paired**, never from "anything on the Wi-Fi".
    about Python: allow it on **Private** networks only.
 
    **Without a window, from Windows start-up:** `serve.bat background` starts it
-   with no window (`pythonw serve.py --background`); put a shortcut to
-   `…\photool-env\venv\Scripts\pythonw.exe` with arguments
-   `serve.py --background`, starting in `backend`, in the Startup folder
-   (`Win+R`, `shell:startup`). Its output goes to `serve.log` beside the catalog,
+   with no window (`pythonw serve.py --background`); `startup.bat install` does
+   that at every login, and `service.bat install` when the computer starts, before
+   anyone signs in. Its output goes to `serve.log` beside the catalog,
    a second start while it runs does nothing, and **`stop.bat`** stops it.
 
    Running this way, it shows a **Photool icon in the system tray**. The menu has:
@@ -1749,7 +1749,7 @@ only from devices you have **paired**, never from "anything on the Wi-Fi".
 Until it is paired a device gets the pairing screen and a 401 for every API call
 — no thumbnail, no file name, no face. A paired device can browse, cull and edit,
 but only the computer itself can approve or revoke devices. With `lan_access`
-off (the default) anything arriving from the network is refused outright.
+off (the default) the server doesn't listen on the network at all.
 
 **Why pairing and not the alternatives.** A MAC address is not an identity: any
 device can claim any MAC, phones randomise theirs on purpose, and it never

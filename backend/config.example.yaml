@@ -111,6 +111,12 @@ burst_max_gap_seconds: 10
 # models_dir defaults to the models/ directory beside the code.
 # models_dir: "D:/PhotoData/models"
 
+# Some of the models may be used for non-commercial work only: ArcFace (faces) and
+# SegFormer (sky, people, and parts of people). If you are paid for your
+# photography, set this to false, and face_model below to sface: Photool then never
+# fetches those models.
+noncommercial_models: true
+
 # Faces smaller than this in the analysed frame are dropped as soon as they are
 # found, before anything expensive is done with them: at a few dozen pixels the
 # vector is mostly noise, and describing a face is the expensive part of a scan.

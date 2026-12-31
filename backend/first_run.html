@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Set up Photool</title>
+<style>
+  :root { color-scheme: dark; --line: #333; --dim: #a3a3a3; --amber: #f59e0b; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0a0a0a; color: #f5f5f5; font: 16px/1.55 "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 700px; margin: 0 auto; padding: 40px 20px 60px; }
+  h1 { font-size: 26px; margin: 0 0 6px; }
+  h2 { font-size: 21px; margin: 0 0 6px; }
+  p { margin: 0 0 14px; }
+  .dim { color: var(--dim); font-size: 14px; }
+  ol.steps { display: flex; gap: 8px; list-style: none; padding: 0; margin: 22px 0 28px; }
+  ol.steps li { flex: 1; border-top: 3px solid var(--line); padding-top: 6px; font-size: 13px; color: var(--dim); }
+  ol.steps li.on { border-color: var(--amber); color: #fff; }
+  ol.steps li.past { border-color: #92610a; }
+  button { font: inherit; padding: 9px 16px; border-radius: 6px; border: 1px solid #525252; background: #1c1c1c;
+           color: #f5f5f5; cursor: pointer; }
+  button:hover:not(:disabled) { background: #2a2a2a; }
+  button.main { background: #b45309; border-color: #b45309; }
+  button.main:hover:not(:disabled) { background: #c2620c; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.link { border: 0; background: none; color: #fbbf24; padding: 0; text-decoration: underline; }
+  :focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+  input[type=text] { font: inherit; width: 100%; padding: 9px 11px; background: #171717; color: #fff;
+                     border: 1px solid #525252; border-radius: 6px; }
+  select { font: inherit; padding: 8px; background: #171717; color: #fff; border: 1px solid #525252; border-radius: 6px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .nav { display: flex; justify-content: space-between; margin-top: 28px; gap: 10px; }
+  .choice { display: flex; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px;
+            margin-bottom: 8px; cursor: pointer; }
+  .choice:has(input:checked) { border-color: var(--amber); background: #1a1408; }
+  .choice input { margin-top: 5px; accent-color: var(--amber); width: 17px; height: 17px; flex: none; }
+  .choice b { font-weight: 600; } .choice .size { margin-left: auto; white-space: nowrap; color: var(--dim); font-size: 14px; }
+  .box { border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin: 14px 0; }
+  .good { border-color: #166534; background: #071a0e; } .bad { border-color: #991b1b; background: #1f0a0a; }
+  .list { border: 1px solid var(--line); border-radius: 8px; margin-top: 10px; max-height: 270px; overflow: auto; }
+  .list button { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; background: none;
+                 border-bottom: 1px solid #1f1f1f; padding: 8px 14px; }
+  code { background: #1f1f1f; padding: 2px 6px; border-radius: 4px; user-select: all; font-size: 14px; }
+  progress { width: 100%; height: 12px; accent-color: var(--amber); }
+  ul, ol.how { padding-left: 22px; margin: 6px 0; } li { margin-bottom: 5px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Set up Photool</h1>
+  <p class="dim" id="intro">Four short questions. Your photos stay where they are, on this computer.</p>
+  <ol class="steps" id="steps"><li>Your photos</li><li>Extra features</li><li>Phones and tablets</li><li>Finish</li></ol>
+
+  <section data-step="0">
+    <h2>Where are your photos?</h2>
+    <p>Choose the main folder, the one with the year or event folders inside it. If you use Lightroom, it's the folder
+      Lightroom imports into. Starting fresh? Make a new, empty folder.</p>
+    <label for="path" class="dim">Folder</label>
+    <input type="text" id="path" spellcheck="false" autocomplete="off">
+    <div class="list" id="folders" aria-label="Folders"></div>
+    <div class="row" style="margin-top:10px">
+      <button id="new">New folder here…</button>
+      <span class="dim">Click a folder to open it. The folder shown above is the one Photool will use.</span>
+    </div>
+    <div id="checked" role="status"></div>
+    <details style="margin-top:14px"><summary class="dim">How should photos from a memory card be filed?</summary>
+      <p style="margin-top:8px"><select id="pattern" aria-label="Folders for imported photos">
+        <option value="{year}/{year}-{month}-{day}">2025 / 2025-05-10 (as Lightroom does)</option>
+        <option value="{year}/{month}/{day}">2025 / 05 / 10</option>
+        <option value="{year}-{month}-{day}">2025-05-10</option>
+      </select></p>
+      <p class="dim">This is only for new imports. Folders you already have are left alone.</p></details>
+  </section>
+
+  <section data-step="1" hidden>
+    <h2>Extra features</h2>
+    <p>Some features need a one-time download. Browsing, rating, editing and exporting work without any of these, and
+      Photool offers each one again when you first need it.</p>
+    <p><b>Are you paid for your photography?</b></p>
+    <label class="choice"><input type="radio" name="paid" value="no" checked>
+      <span><b>No, it's for me, family or friends</b><br><span class="dim">Everything below is available. Items marked
+        “non-commercial” may only be used for unpaid work: that is their makers' condition, and downloading
+        them means you accept it.</span></span></label>
+    <label class="choice"><input type="radio" name="paid" value="yes">
+      <span><b>Yes, some of it is paid work</b><br><span class="dim">Non-commercial models are left out and never
+        downloaded. Grouping people uses a freely licensed model that is a little less accurate.</span></span></label>
+    <p style="margin-top:20px"><b>Download now</b> <span class="dim" id="total"></span></p>
+    <div id="packs"><p class="dim">Looking…</p></div>
+    <div id="fetching" class="box" hidden>
+      <p id="fetchtext" role="status"></p><progress id="bar" max="1" value="0" aria-label="Download progress"></progress>
+      <p style="margin:10px 0 0"><button id="stop">Stop, and download later</button></p>
+    </div>
+    <div id="fetchfailed" class="box bad" hidden></div>
+  </section>
+
+  <section data-step="2" hidden>
+    <h2>Use it from a phone, tablet or another computer?</h2>
+    <p>Photool runs on this computer. Other devices can open it in their browser while this computer is on. Each new
+      device has to be approved here first.</p>
+    <label class="choice"><input type="radio" name="lan" value="no" checked>
+      <span><b>Only this computer</b><br><span class="dim">You can change this later.</span></span></label>
+    <label class="choice"><input type="radio" name="lan" value="yes">
+      <span><b>Also devices on my home network</b><br><span class="dim">Phones, tablets and laptops on the same
+        Wi-Fi.</span></span></label>
+    <div class="box" id="lanhow" hidden>
+      <b>How to connect a phone</b>
+      <ol class="how">
+        <li id="firewall">If Windows asks about the firewall, tick <b>Private networks</b> only and choose <b>Allow</b>.
+          If you miss it, double-click <code>allow-network.bat</code> in the Photool folder.</li>
+        <li>On the phone's browser, open <span id="addresses"></span></li>
+        <li>Tap <b>Ask to join</b>. The phone shows six digits.</li>
+        <li>Photool on this computer shows the same digits. Click <b>Approve</b>.</li>
+      </ol>
+      <p class="dim" style="margin:8px 0 0">Do this only on a network you trust, not in a café or hotel.</p>
+    </div>
+    <details class="box"><summary><b>Away from home too?</b> Use Tailscale (free for personal use)</summary>
+      <p style="margin-top:10px">Tailscale is a separate app that makes a private, encrypted link between your own devices.
+        Nothing is opened to the internet, and it works with either choice above.</p>
+      <ol class="how">
+        <li>Install it on this computer and on your phone from
+          <a href="https://tailscale.com/download" target="_blank" rel="noreferrer" style="color:#fbbf24">tailscale.com/download</a>,
+          and sign in to both with the same account.</li>
+        <li>On this computer, open <span id="terminal">Terminal</span> and run <code id="serve"></code></li>
+        <li>The first time, it may show a link for turning on HTTPS. Open it, agree, and run the command again.</li>
+        <li>It prints an address ending in <code>.ts.net</code>. Open that on your phone and tap <b>Ask to join</b>.</li>
+      </ol></details>
+  </section>
+
+  <section data-step="3" hidden>
+    <h2>Start by itself?</h2>
+    <div id="loginbox">
+    <label class="choice"><input type="checkbox" id="login">
+      <span><b>Start Photool when I sign in to this computer</b><br><span class="dim">It runs quietly in the background, so
+        your other devices can reach it while you are signed in.</span></span></label>
+    <p class="dim" id="service">To have it running as soon as the computer is on, before anyone signs in, finish here first and
+      then double-click <code>service.bat</code> in the Photool folder.</p></div>
+    <div class="box" id="summary"></div>
+    <div id="error" class="box bad" role="alert" hidden></div>
+  </section>
+
+  <section data-step="4" hidden>
+    <h2 id="donetitle">Starting Photool…</h2>
+    <p id="donetext" role="status">The first start can take a minute or two. Keep this page open.</p>
+    <div id="donewarn" class="box bad" hidden></div>
+    <div class="box" id="next"></div>
+    <button class="main" id="open" disabled>Open Photool</button>
+  </section>
+
+  <div class="nav" id="nav"><button id="back">Back</button><button class="main" id="go">Next</button></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const picked = (name) => document.querySelector(`input[name=${name}]:checked`).value === "yes";
+let state = {}, step = 0, checked = null, packs = [], chosen = null, checkNo = 0, packNo = 0;
+
+async function api(path, body) {
+  let res;
+  try {
+    res = await fetch("/setup/" + path, {
+      method: body ? "POST" : "GET", body: body && JSON.stringify(body),
+      headers: { "X-Photool-Setup": "1", ...(body ? { "Content-Type": "application/json" } : {}) },
+    });
+  } catch { throw new Error("Setup is no longer running. Start Photool again to carry on."); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Something went wrong.");
+  return data;
+}
+function make(tag, text, cls) {
+  const el = document.createElement(tag);
+  if (text) el.textContent = text;
+  if (cls) el.className = cls;
+  return el;
+}
+
+// Your photos
+async function browse(path) {
+  try {
+    const here = await api("folders?path=" + encodeURIComponent(path));
+    const list = $("folders");
+    list.replaceChildren();
+    if (here.parent !== null) {
+      const up = make("button", "↑ Up");
+      up.onclick = () => choose(here.parent);
+      list.append(up);
+    }
+    for (const f of here.folders) {
+      const b = make("button", "📁 " + f.name);
+      b.onclick = () => choose(f.path);
+      list.append(b);
+    }
+    if (!here.folders.length) list.append(make("p", "No folders inside this one.", "dim"));
+    list.scrollTop = 0;
+  } catch { /* the check says what is wrong */ }
+}
+function choose(path) { $("path").value = path; browse(path); check(); }
+async function check() {
+  const mine = ++checkNo, path = $("path").value, box = $("checked");
+  checked = null; nav();
+  if (!path.trim()) { box.replaceChildren(); return; }
+  let found;
+  try { found = await api("check?path=" + encodeURIComponent(path)); }
+  catch (e) { found = { ok: false, problem: e.message }; }
+  if (mine !== checkNo) return;
+  const out = make("div", "", "box " + (found.ok ? "good" : "bad"));
+  if (found.ok) {
+    checked = found;
+    const n = found.photos.toLocaleString();
+    out.append(make("b", found.photos ? `✓ Found ${found.all_counted ? n : "more than " + n} photo and video files` : "✓ This folder can be used. It has no photos yet."));
+    out.append(make("p", `Photool never changes your photos. It keeps ratings, edits and thumbnails in ${found.catalog} (${found.free_gb} GB free).`, "dim"));
+    for (const note of found.notes) out.append(make("p", "• " + note, "dim"));
+  } else out.append(make("span", found.problem));
+  box.replaceChildren(out);
+  nav();
+}
+let typing;
+$("path").oninput = () => { checked = null; nav(); clearTimeout(typing); typing = setTimeout(() => { check(); browse($("path").value); }, 500); };
+$("new").onclick = async () => {
+  const name = prompt("Name of the new folder:", "Photos");
+  if (!name) return;
+  try { choose((await api("folder", { path: $("path").value, name })).path); } catch (e) { alert(e.message); }
+};
+
+// Extra features
+async function showPacks() {
+  const mine = ++packNo;
+  let got;
+  try { got = (await api("models?commercial=" + picked("paid"))).packs; }
+  catch (e) { $("packs").replaceChildren(make("p", e.message)); return; }
+  if (mine !== packNo) return;
+  packs = got;
+  if (!chosen) chosen = new Set(["faces", "noise"]);
+  $("packs").replaceChildren(...packs.map((p) => {
+    const label = make("label", "", "choice"), box = make("input"), text = make("span");
+    box.type = "checkbox"; box.checked = p.here || chosen.has(p.id); box.disabled = p.here;
+    box.onchange = () => { box.checked ? chosen.add(p.id) : chosen.delete(p.id); total(); };
+    text.append(make("b", p.label), make("br"), make("span", p.what + (p.noncommercial ? " Includes a non-commercial model." : ""), "dim"));
+    label.append(box, text, make("span", p.here ? "already here" : `${p.mb} MB`, "size"));
+    return label;
+  }));
+  total();
+}
+const wanted = () => packs.filter((p) => !p.here && chosen.has(p.id));
+function total() {
+  const mb = wanted().reduce((n, p) => n + p.mb, 0);
+  $("total").textContent = mb ? `(${mb} MB)` : "(nothing chosen)";
+  nav();
+}
+document.querySelectorAll("input[name=paid]").forEach((r) => (r.onchange = showPacks));
+let fetching = false;
+async function fetchModels() {
+  fetching = true; $("fetching").hidden = false; $("fetchfailed").hidden = true; nav();
+  let now;
+  try {
+    now = await api("models/fetch", { packs: wanted().map((p) => p.id), commercial: picked("paid") });
+    while (now.status === "running") {
+      $("bar").value = now.total ? Math.min(1, now.done / now.total) : 0;
+      $("fetchtext").textContent = `Downloading ${now.label}… ${Math.round(now.done / 1e6)} of ${Math.round(now.total / 1e6)} MB`;
+      await new Promise((r) => setTimeout(r, 500));
+      now = await api("models/progress");
+    }
+  } catch (e) { now = { status: "done", failed: [{ label: "Download", error: e.message }] }; }
+  fetching = false; $("fetching").hidden = true;
+  const stopped = now.status === "stopped";
+  if (stopped) wanted().forEach((p) => chosen.delete(p.id));
+  await showPacks();
+  if (now.failed.length) {
+    now.failed.forEach((f) => packs.filter((p) => p.label === f.label).forEach((p) => chosen.delete(p.id)));
+    await showPacks();
+    const box = $("fetchfailed");
+    box.replaceChildren(make("b", "Some downloads did not work. Tick them to try again, or choose Next: Photool offers them again later."),
+      ...now.failed.map((f) => make("p", `${f.label}: ${f.error}`, "dim")));
+    box.hidden = false;
+    return;
+  }
+  show(2);
+}
+$("stop").onclick = () => api("models/stop", {}).catch(() => {});
+
+// Phones and tablets
+document.querySelectorAll("input[name=lan]").forEach((r) => (r.onchange = () => { $("lanhow").hidden = !picked("lan"); }));
+
+// Finish
+function summary() {
+  const ul = make("ul");
+  ul.append(make("li", `Photos: ${checked ? checked.path : ""}`),
+    make("li", picked("paid") ? "Paid work: non-commercial models are left out" : "Personal use: all models allowed"),
+    make("li", picked("lan") ? "Devices on your home network can ask to join" : "Only this computer"));
+  $("summary").replaceChildren(make("b", "Your choices"), ul);
+}
+async function finish() {
+  $("go").disabled = true; $("error").hidden = true;
+  let done;
+  try {
+    done = await api("finish", { library_root: checked.path, folder_pattern: $("pattern").value, commercial: picked("paid"),
+      lan_access: picked("lan"), start_at_login: $("login").checked });
+  } catch (e) { $("error").textContent = e.message; $("error").hidden = false; nav(); return; }
+  show(4);
+  if (done.warning) { $("donewarn").textContent = done.warning; $("donewarn").hidden = false; }
+  const ul = make("ul");
+  if (state.windows) ul.append(make("li", "Next time, double-click Photool on your desktop, or find it in the Start menu."));
+  else ul.append(make("li", `Next time, run ./serve.sh and open http://localhost:${state.app_port}`));
+  ul.append(make("li", "Your folders are under Library. A large collection takes a while to fill in with thumbnails; you can start straight away."));
+  if (picked("lan")) ul.append(make("li", `On your phone: ${addresses().join(" or ")}`));
+  ul.append(make("li", `To change these answers later: ${state.windows ? "settings.bat" : "./serve.sh setup"} in the Photool folder.`));
+  $("next").replaceChildren(make("b", "Good to know"), ul);
+  if (done.restart_needed) {
+    $("donetitle").textContent = "Saved";
+    $("donetext").textContent = "Photool is running with the old settings. Restart it to use the new ones: right-click its icon by the clock and choose Restart. If it runs as a service, use service.bat stop, then service.bat start.";
+    $("open").hidden = true;
+    return;
+  }
+  const began = Date.now();
+  const timer = setInterval(async () => {
+    try {
+      const res = await fetch("/api/auth/status", { cache: "no-store" });
+      if (res.ok && "lan_access" in (await res.json())) {
+        clearInterval(timer);
+        $("donetitle").textContent = "Photool is ready"; $("donetext").textContent = "";
+        $("open").disabled = false; $("open").focus();
+        return;
+      }
+    } catch { /* not yet */ }
+    if (Date.now() - began > 240000) $("donetext").textContent = "This is taking longer than it should. START-HERE.html in the Photool folder has a section on what to check.";
+  }, 1000);
+}
+$("open").onclick = () => { location.href = "/#/library"; location.reload(); };
+const addresses = () => state.addresses.map((a) => `http://${a}:${state.app_port}`);
+
+// Moving between them
+function nav() {
+  $("back").style.visibility = step > 0 ? "" : "hidden";
+  $("back").disabled = fetching;
+  $("nav").hidden = step > 3;
+  const go = $("go");
+  go.disabled = (step === 0 && !checked) || fetching;
+  go.textContent = step === 3 ? "Save and start Photool" : step === 1 && wanted().length ? "Accept and download" : "Next";
+}
+function show(n) {
+  step = n;
+  document.querySelectorAll("section").forEach((s) => (s.hidden = +s.dataset.step !== n));
+  [...$("steps").children].forEach((li, i) => { li.className = i === n ? "on" : i < n ? "past" : ""; });
+  if (n === 3) summary();
+  nav(); scrollTo(0, 0);
+}
+$("back").onclick = () => show(step - 1);
+$("go").onclick = () => (step === 3 ? finish() : step === 1 && wanted().length ? fetchModels() : show(step + 1));
+
+(async () => {
+  try { state = await api("state"); } catch (e) { $("intro").textContent = e.message; return; }
+  if (state.again) $("intro").textContent = "Change any answer, then save on the last page.";
+  if ([...$("pattern").options].every((o) => o.value !== state.folder_pattern))
+    $("pattern").append(new Option(state.folder_pattern, state.folder_pattern));
+  $("pattern").value = state.folder_pattern;
+  if (!state.again) $("pattern").value = "{year}/{year}-{month}-{day}";
+  document.querySelector(`input[name=paid][value=${state.noncommercial ? "no" : "yes"}]`).checked = true;
+  document.querySelector(`input[name=lan][value=${state.lan_access ? "yes" : "no"}]`).checked = true;
+  $("lanhow").hidden = !state.lan_access;
+  $("login").checked = state.starts_at_login;
+  $("loginbox").hidden = !state.windows && !state.mac;
+  $("firewall").hidden = $("service").hidden = !state.windows;
+  if (state.mac) $("terminal").textContent = "the Terminal app";
+  $("serve").textContent = `tailscale serve --bg ${state.app_port}`;
+  const where = $("addresses");
+  if (!state.addresses.length) where.textContent = "the address Photool shows under Devices";
+  addresses().forEach((a, i) => { if (i) where.append(" or "); where.append(make("code", a)); });
+  choose(state.library_root || state.pictures);
+  showPacks(); show(0);
+})();
+</script>
+</body>
+</html>

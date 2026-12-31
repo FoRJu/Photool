@@ -71,3 +71,36 @@ def test_the_real_npm_here_can_be_started():
         pytest.skip("npm is not installed here")
     out = subprocess.run([npm, "--version"], capture_output=True, text=True, timeout=60)
     assert out.returncode == 0 and out.stdout.strip()
+
+
+def _started_with(monkeypatch, argv=(), running=False, **settings):
+    """What uvicorn is asked for, and what the browser is shown, by one start."""
+    import uvicorn
+    from config import Config
+
+    got = {"opened": []}
+    monkeypatch.setattr(serve, "load_config", lambda: Config(library_root="D:/P", port=8123, **settings))
+    monkeypatch.setattr(serve, "already_running", lambda port: running)
+    monkeypatch.setattr(serve, "page_is_stale", lambda: False)
+    monkeypatch.setattr(serve, "FRONTEND", _Built())
+    monkeypatch.setattr(serve.os, "chdir", lambda p: None)
+    monkeypatch.setattr(serve.webbrowser, "open", got["opened"].append)
+    monkeypatch.setattr(uvicorn, "run", lambda app, **options: got.update(options))
+    assert serve.main(list(argv)) == 0
+    return got
+
+
+class _Built:
+    """A frontend folder whose page is there."""
+    def __truediv__(self, name): return self
+    def is_file(self): return True
+
+
+def test_the_network_is_listened_to_only_when_other_devices_may_join(monkeypatch):
+    assert _started_with(monkeypatch)["host"] == "127.0.0.1"
+    assert _started_with(monkeypatch, lan_access=True)["host"] == "0.0.0.0"
+
+
+def test_opening_it_twice_shows_the_one_that_is_running(monkeypatch):
+    got = _started_with(monkeypatch, argv=["--background", "--open"], running=True)
+    assert got == {"opened": ["http://localhost:8123"]}

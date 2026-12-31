@@ -84,6 +84,22 @@ def _old_startup_shortcuts() -> list[Path]:
     return found
 
 
+def is_installed() -> bool:
+    """Whether Photool is set to start at login."""
+    if platform.system() == "Darwin":
+        return launch_agent_path().exists()
+    if platform.system() != "Windows":
+        return False
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+            winreg.QueryValueEx(key, NAME)
+        return True
+    except OSError:
+        return False
+
+
 def _windows(action: str) -> int:
     import winreg
 

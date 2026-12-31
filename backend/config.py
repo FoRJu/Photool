@@ -3,6 +3,7 @@ Application configuration.
 Loads from config.yaml with sensible defaults for Canon R6 II workflow.
 """
 
+import locale
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Optional
@@ -126,6 +127,9 @@ class Config:
     # thumbnail at about 127 KB a frame, so scanning a whole library costs a few
     # gigabytes of cache and can be repeated cheaply.
     models_dir: str = ""
+    # Some models may be used for non-commercial work only (ArcFace, SegFormer).
+    # False never fetches those; set ``face_model: sface`` with it.
+    noncommercial_models: bool = True
     # Faces smaller than this in the analysed frame are dropped as soon as they
     # are found, before anything expensive is done with them. They cannot be
     # grouped — at a few dozen pixels the vector is mostly noise, and noise in a
@@ -215,6 +219,17 @@ def is_video(name) -> bool:
 ARCFACE_THRESHOLDS = {"arcface": 0.42, "arcface_lite": 0.40}
 
 
+def _read_text(path: Path) -> str:
+    """A config is UTF-8, with or without Notepad's mark at the start. Read in
+    Windows' own code page, as it was before, a folder name with an accent or in
+    Chinese came out as another name; one saved in that code page is still read."""
+    raw = path.read_bytes()
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode(locale.getpreferredencoding(False), errors="replace")
+
+
 def load_config(path: Optional[str] = None) -> Config:
     """
     Load config from YAML file. Falls back to defaults if file not found.
@@ -234,8 +249,7 @@ def load_config(path: Optional[str] = None) -> Config:
 
     for p in search_paths:
         if p.exists():
-            with open(p) as f:
-                data = yaml.safe_load(f) or {}
+            data = yaml.safe_load(_read_text(p)) or {}
             print(f"[config] Loaded from {p}")
             # By field, not by class attribute: a list setting (import_extensions,
             # sd_mount_paths) has a default factory and no class attribute, so

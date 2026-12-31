@@ -16,9 +16,9 @@ if not exist "%PY%" (
     exit /b 1
 )
 
-:: Packages: installs anything requirements.txt lists that the venv is missing
-:: (the first run after an update), and is quick when nothing is.
-"%PY%" -c "import uvicorn, fastapi, rawpy" >nul 2>&1
+:: Packages: installed again when requirements.txt is not the one they were last
+:: installed from (the first run after an update that asks for more).
+fc /b backend\requirements.txt "%VENV%\photool-requirements.txt" >nul 2>&1
 if errorlevel 1 (
     echo [1/3] Installing Python packages...
     "%PY%" -m pip install -r backend\requirements.txt
@@ -27,6 +27,7 @@ if errorlevel 1 (
         pause
         exit /b 1
     )
+    copy /y backend\requirements.txt "%VENV%\photool-requirements.txt" >nul
 ) else (
     echo [1/3] Python packages OK
 )
@@ -66,7 +67,7 @@ if /i "%~1"=="background" (
 )
 
 echo [3/3] Starting. Leave this window open; close it to stop.
-echo        The first time, Windows Firewall asks: allow Python on PRIVATE networks only.
+echo        If Windows Firewall asks: allow Python on PRIVATE networks only.
 echo.
 "%PY%" serve.py
 pause

@@ -100,6 +100,11 @@ async def lifespan(app: FastAPI):
     if not profiles_ok:
         print(f"[startup] Camera profiles are read only, nothing new will be learned: {profiles_error}")
 
+    # Models released for non-commercial use only, unless the photography is paid work.
+    from faces import models as face_models
+
+    face_models.allow_noncommercial = config.noncommercial_models
+
     # Subject and sky masks find their selection with models kept beside the
     # face models, fetched on first use.
     # The parts of people (hair, skin, eyes, clothes) are read by two more.

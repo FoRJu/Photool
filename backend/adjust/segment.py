@@ -69,6 +69,7 @@ MODELS = {
             "d3e5499fa8701ff0453ca940a8dfeae39b2f1504/onnx/model.onnx",
         sha256="3e5c18a4be395f16646438d54c42377ddc202edfa33d5eced0c9506de75c44c2",
         size=15335446,
+        noncommercial=True,
     ),
 }
 # ADE20K's classes, as the model numbers them: wall, building, sky, floor, tree,

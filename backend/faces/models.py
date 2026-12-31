@@ -41,7 +41,15 @@ class ModelSpec:
     # When set, ``url`` is a zip and the model is this member of it. The member's
     # size and hash are what ``size`` and ``sha256`` describe.
     member: str = ""
+    # Released for non-commercial use only: refused when the person said their
+    # photography is paid work (``noncommercial_models: false``).
+    noncommercial: bool = False
 
+
+# Set from the config when the server starts.
+allow_noncommercial = True
+# Told the size of each piece as it arrives, for the first run's progress bar.
+on_bytes: Optional[Callable[[int], None]] = None
 
 DETECTOR_MODEL = "face_detection_yunet_2023mar.onnx"
 RECOGNIZER_MODEL = "face_recognition_sface_2021dec.onnx"
@@ -95,6 +103,7 @@ MODELS = {
         sha256="4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43",
         size=174383860,
         member="w600k_r50.onnx",
+        noncommercial=True,
     ),
     # The same training on a MobileFaceNet: a 15 MB download instead of 290 MB and
     # a tenth of the arithmetic, at a gap of 0.42 on the same set.
@@ -104,6 +113,7 @@ MODELS = {
         sha256="9cc6e4a75f0e2bf0b1aed94578f144d15175f357bdc05e815e5c4a02b319eb4f",
         size=13616099,
         member="w600k_mbf.onnx",
+        noncommercial=True,
     ),
 }
 
@@ -145,6 +155,11 @@ def _download(spec: ModelSpec, target: Path) -> None:
     Written to a ``.part`` file first so an interrupted download never leaves
     something that looks like a model behind.
     """
+    if spec.noncommercial and not allow_noncommercial:
+        raise ModelsUnavailable(
+            f"{spec.name} is released for non-commercial use only, and those models are "
+            "turned off (noncommercial_models in config.yaml)."
+        )
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_suffix(target.suffix + ".part")
     if spec.member:
@@ -159,6 +174,8 @@ def _download(spec: ModelSpec, target: Path) -> None:
                     if not block:
                         break
                     handle.write(block)
+                    if on_bytes:
+                        on_bytes(len(block))
     except (urllib.error.URLError, OSError, TimeoutError) as exc:
         partial.unlink(missing_ok=True)
         raise ModelsUnavailable(

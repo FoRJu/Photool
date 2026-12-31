@@ -4342,10 +4342,12 @@ function PairingRequests() {
 // On this computer: every paired device, and the button that shuts it out.
 function DevicesPanel({ lanAccess }) {
   const [devices, setDevices] = useState([]);
+  const [reach, setReach] = useState({ addresses: [], port: 8000 });
   const load = useCallback(async () => {
     try {
       const data = await fetch(`${API}/auth/devices`).then((r) => r.json());
       setDevices(data.devices || []);
+      setReach({ addresses: data.addresses || [], port: data.port || 8000 });
     } catch { setDevices([]); }
   }, []);
   useEffect(() => { load(); }, [load]);
@@ -4360,8 +4362,28 @@ function DevicesPanel({ lanAccess }) {
       <p className="text-sm text-neutral-400 max-w-2xl">
         {lanAccess
           ? "Other devices on the network can ask to see the album. Each one shows a six-digit code; approve it here only when the same code is on its screen."
-          : "Network access is off (lan_access in config.yaml), so only this computer — and devices reaching it through Tailscale — can ask to join."}
+          : "Network access is off, so only this computer, and devices reaching it through Tailscale, can use Photool."}
       </p>
+      <div className="text-sm text-neutral-400 max-w-2xl space-y-1.5" data-testid="how-to-connect">
+        {lanAccess ? (
+          <p>
+            <b className="text-neutral-200">At home:</b> on the other device, open{" "}
+            {reach.addresses.map((a) => <code key={a} className="text-amber-300 mr-2">{a}</code>)}
+            and press Ask to join. If it doesn&apos;t load on Windows, run <code>allow-network.bat</code> in the Photool folder.
+          </p>
+        ) : (
+          <p>
+            <b className="text-neutral-200">At home:</b> to let phones and tablets on your Wi-Fi in, run{" "}
+            <code>settings.bat</code> in the Photool folder (Mac and Linux: <code>./serve.sh setup</code>).
+          </p>
+        )}
+        <p>
+          <b className="text-neutral-200">Away from home:</b> install{" "}
+          <a href="https://tailscale.com/download" target="_blank" rel="noreferrer" className="text-amber-300 underline">Tailscale</a>{" "}
+          on this computer and the other device, sign in to both with the same account, and run{" "}
+          <code>tailscale serve --bg {reach.port}</code> here. It prints the address to open.
+        </p>
+      </div>
       {devices.length === 0 ? (
         <p className="text-sm text-neutral-500">No device has been paired.</p>
       ) : (
