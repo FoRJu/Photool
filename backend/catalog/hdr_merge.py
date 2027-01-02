@@ -183,6 +183,9 @@ def merge_set(catalog, set_id: int, extensions: list[str], progress=None) -> dic
     if len(frames) < 2:
         raise ValueError("A merge needs at least two frames")
     root = Path(catalog.library_root)
+    missing = [Path(f["filepath"]).name for f in frames if not (root / f["filepath"]).exists()]
+    if missing:
+        raise ValueError(f"No longer on the disk: {', '.join(missing)}")
     started = time.time()
 
     evs = [f["ev"] for f in frames]

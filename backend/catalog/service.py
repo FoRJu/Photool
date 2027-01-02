@@ -6,6 +6,7 @@ photo metadata. All rating/flag operations go through here to ensure
 the DB and XMP sidecars stay in sync.
 """
 
+import os
 import logging
 import threading
 import time
@@ -115,10 +116,18 @@ class CatalogService:
         if not image_files:
             return {"indexed": 0, "folder": folder}
 
-        # Fast path: skip re-indexing if file count matches and all are in DB
-        existing_count = len(self.db.get_photos_in_folder(folder))
-        if existing_count == len(image_files):
-            return {"indexed": existing_count, "folder": folder, "cached": True}
+        # Fast path: every file here is known, at the size it has. By name, not
+        # by count: with one file gone and one new, the count is the same.
+        with os.scandir(folder_path) as entries:     # sizes without asking file by file
+            sizes = {e.name: e.stat().st_size for e in entries}
+        hidden = self._follow_missing(folder, set(sizes))
+        known = {p.filename: p.file_size for p in self.db.get_photos_in_folder(folder)}
+        # Replaced under the same name (a panorama stitched again, a damaged
+        # file put right): its details are read again.
+        replaced = {f.name for f in image_files
+                    if known.get(f.name) and known[f.name] != sizes.get(f.name, known[f.name])}
+        if not replaced and all(f.name in known for f in image_files):
+            return {"indexed": len(image_files), "folder": folder, "cached": True, "hidden": hidden}
 
         photos = []
         indexed = 0
@@ -144,7 +153,7 @@ class CatalogService:
             for f in image_files:
                 rel_path = f"{folder}/{f.name}"
                 existing = self.db.get_photo(rel_path)
-                if not existing or not existing.camera:
+                if not existing or not existing.camera or f.name in replaced:
                     files_needing_exif.append(f)
 
             if files_needing_exif:
@@ -246,6 +255,8 @@ class CatalogService:
 
         if photos:
             self.db.bulk_upsert(photos)
+            if replaced:
+                self.db.refresh_replaced([p for p in photos if p.filename in replaced])
 
         for rel_path, tag_names in tags_from_xmp.items():
             self.db.set_photo_tags(rel_path, tag_names)
@@ -265,7 +276,29 @@ class CatalogService:
             if cover and any(c["version"] == cover for c in copies):
                 self.db.set_cover(rel_path, cover)
 
-        return {"indexed": indexed, "folder": folder}
+        return {"indexed": indexed, "folder": folder, "hidden": hidden}
+
+    def _follow_missing(self, folder: str, on_disk: set[str]) -> int:
+        """Put away the photos of ``folder`` whose files have gone and bring back
+        those that returned (catalog/missing.py), given the names in the folder.
+        Answers how many were put away."""
+        from catalog import missing
+
+        if not self.db.writable:
+            return 0
+        there = {n.lower() for n in on_disk}
+        name = lambda fp: fp.rsplit("/", 1)[-1]
+        back = [fp for fp in missing.in_folder(self.db, folder) if name(fp).lower() in there]
+        if back:
+            missing.bring_back(self.db, back)
+        # Asked of the disk once more: a file being written again under its name
+        # is away for a moment.
+        gone = [p.filepath for p in self.db.get_photos_in_folder(folder)
+                if p.filename.lower() not in there and not (self.library_root / p.filepath).exists()]
+        if not gone:
+            return 0
+        logger.info("%d photo(s) of %s are no longer on the disk; put away", len(gone), folder)
+        return missing.put_away(self.db, gone)
 
     # ── Rating operations (DB + XMP dual-write) ──────────────────
 

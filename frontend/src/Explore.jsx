@@ -42,7 +42,9 @@ export function photoThumb(p, size = "grid") {
   const cut = p.filepath.lastIndexOf("/");
   const key = editKey(p);
   return `${API}/thumb/${p.filepath.slice(0, cut)}/${encodeURIComponent(p.filepath.slice(cut + 1))}`
-    + `?size=${size}${key ? `&v=${key}` : ""}`;
+    + `?size=${size}${key ? `&v=${key}` : ""}`
+    // The file itself can be replaced under the same name (App.jsx thumbUrl).
+    + (p.file_size ? `&f=${p.file_size.toString(36)}` : "");
 }
 
 function dayText(day, opts = { day: "numeric", month: "short", year: "numeric" }) {
