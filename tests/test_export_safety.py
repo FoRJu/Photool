@@ -192,6 +192,70 @@ class TestAPairedDevice:
         assert theirs.get(f"/api/export/download/{job['job_id']}/photos.zip").status_code == 404
         assert theirs.get(f"/api/export/download/{job['job_id']}/file/IMG_0001.jpg").status_code == 404
 
+    def test_a_private_link_serves_that_export_and_nothing_else(self, env):
+        app, _, _ = env
+        mine, theirs = _pair(app), _pair(app, OTHER_LAN, "Laptop")
+        _basket(mine)
+        job, prog = _run(mine)
+        made = f"/api/export/download/{job['job_id']}/link"
+        assert theirs.post(made).status_code == 404
+        path = mine.post(made).json()["path"]
+        assert mine.post(made).json()["path"] == path        # asked again, the same link
+        token = path.split("/")[-2]
+        assert token not in str(mine.get(f"/api/export/progress/{job['job_id']}").json())
+        # Something that is not paired at all, as the iPhone shortcut is not.
+        bare = TestClient(app, client=("192.168.1.30", 50000))
+        listed = bare.get(path)
+        assert listed.status_code == 200 and listed.headers["content-type"].startswith("text/plain")
+        urls = listed.text.split("\n")
+        assert urls == [f"http://testserver/api/export/link/{token}/file/IMG_0001.jpg"]
+        got = bare.get(urls[0])
+        assert got.status_code == 200 and got.headers["content-type"] == "image/jpeg"
+        assert bare.get(f"/api/export/link/{token}/file/_photos.zip").status_code == 404
+        assert bare.get(f"/api/export/link/{token}/file/..%2F..%2Fcatalog.db").status_code == 404
+        assert bare.get("/api/export/link/guess/list.txt").status_code == 404
+        assert bare.post(path).status_code == 401            # reading only
+        assert bare.post(made).status_code == 401
+        assert bare.get("/api/library/folders").status_code == 401
+
+    def test_a_private_link_ends_ten_minutes_after_its_last_use(self, env):
+        from export import jobs
+
+        app, _, _ = env
+        mine = _pair(app)
+        _basket(mine)
+        job, _ = _run(mine)
+        made = f"/api/export/download/{job['job_id']}/link"
+        path = mine.post(made).json()["path"]
+        token = path.split("/")[-2]
+        photo = path.replace("list.txt", "file/IMG_0001.jpg")
+        bare = TestClient(app, client=("192.168.1.30", 50000))
+        link = jobs._links[token]
+        # Each fetch, and the page asking again, starts the ten minutes over.
+        for use in (lambda: bare.get(photo), lambda: mine.post(made)):
+            link["used"] = time.time() - jobs.LINK_SECONDS + 30
+            assert use().status_code == 200
+            assert time.time() - link["used"] < 5
+        link["used"] = time.time() - jobs.LINK_SECONDS
+        assert bare.get(photo).status_code == 404 and bare.get(path).status_code == 404
+        # The export is still there: a new link, and the old one stays dead.
+        fresh = mine.post(made).json()["path"]
+        assert fresh != path
+        assert bare.get(fresh).status_code == 200 and bare.get(path).status_code == 404
+
+    def test_a_private_link_ends_with_the_download(self, env):
+        from export import jobs
+
+        app, _, _ = env
+        mine = _pair(app)
+        _basket(mine)
+        job, _ = _run(mine)
+        path = mine.post(f"/api/export/download/{job['job_id']}/link").json()["path"]
+        jobs._progress[job["job_id"]]["finished_at"] -= jobs.DOWNLOAD_SECONDS
+        bare = TestClient(app, client=("192.168.1.30", 50000))
+        assert bare.get(path).status_code == 404
+        assert bare.get(path.replace("list.txt", "file/IMG_0001.jpg")).status_code == 404
+
     def test_only_written_names_are_served(self, env):
         app, _, _ = env
         lan = _pair(app)

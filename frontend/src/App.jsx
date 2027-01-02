@@ -4002,8 +4002,8 @@ function ExportPanel({ basketItems, basketCount, onRefreshBasket, onClearBasket,
             <div className="text-sm space-y-1">
               <span className="text-neutral-400">Save to</span>
               <p className="text-xs text-neutral-400 leading-relaxed">
-                This device. The pictures are made on the library computer, then you download
-                them{shareSupported ? " or share them to Photos, Google Photos and other apps" : ""}.
+                This device. The pictures are made on the library computer, then you {MOBILE_DEVICE
+                  ? "save them to your photos, or download a ZIP" : "download them"}.
                 JPEGs only; locations are removed. Up to {dest.limit} at a time.
               </p>
             </div>
@@ -4117,90 +4117,215 @@ const shareSupported = (() => {
   } catch { return false; }
 })();
 
-// The pictures a paired device exported, waiting on the library computer for
-// an hour. A ZIP for a computer; on a phone, the share sheet is the way into
-// its photo library (and from there iCloud or Google Photos), so the files are
-// fetched first — the sheet has to open straight from the tap.
-const SHARE_MAX = 50;
+// What a phone is, for getting pictures into its photo library: each has its own
+// way in. An iPad calls itself a Mac, but no Mac has a touch screen.
+const IOS = typeof navigator !== "undefined" &&
+  (/iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
+const ANDROID = typeof navigator !== "undefined" && /Android/.test(navigator.userAgent);
+const MOBILE_DEVICE = IOS || ANDROID;
 
+// How many pictures go to the share sheet at a time: Chrome on Android refuses
+// more than ten, and a phone has to hold them all in memory.
+const SHARE_BATCH = ANDROID ? 10 : 30;
+
+// The iPhone shortcut's name, which the button calls it by.
+const SHORTCUT_NAME = "Save from Photool";
+// How often an open page renews the shortcut's link, which ends ten minutes
+// after it was last used (export/jobs.py LINK_SECONDS).
+const LINK_RENEW_MS = 4 * 60 * 1000;
+
+function ShortcutHelp() {
+  return (
+    <details className="text-xs text-neutral-400" data-testid="export-shortcut-help">
+      <summary className="cursor-pointer py-1 text-neutral-300">First time? Make the shortcut once</summary>
+      <ol className="list-decimal pl-5 space-y-1 pt-1">
+        <li>In the Shortcuts app, tap + and name it exactly <b className="text-neutral-200 select-all">{SHORTCUT_NAME}</b>.</li>
+        <li>Add <b>Get Contents of URL</b>, with Shortcut Input as the URL.</li>
+        <li>Add <b>Split Text</b>: the contents, by New Lines.</li>
+        <li>Add <b>Repeat with Each</b>, over the split text.</li>
+        <li>Inside the repeat, add <b>Get Contents of URL</b>, with Repeat Item as the URL.</li>
+        <li>Inside the repeat, add <b>Save to Photo Album</b>, with those contents.</li>
+      </ol>
+      <p className="pt-1">Then come back and tap the button. Allow the connection and saving to Photos when asked.</p>
+    </details>
+  );
+}
+
+// The pictures a paired device exported, waiting on the library computer for
+// an hour. A computer gets a ZIP. A phone gets the photos themselves, since a
+// ZIP is no way into its photo library:
+//  - over HTTPS, the share sheet ("Save to Photos"), a batch to a tap;
+//  - on Android, one download each: the gallery shows what is in Downloads;
+//  - on an iPhone over plain HTTP, where the browser has no share sheet for a
+//    page, a shortcut the person makes once, which fetches them all through a
+//    private link; or the photos on the page, to touch and hold.
+// The ZIP stays a button everywhere.
 function ExportDownload({ job }) {
   const base = `${API}/export/download/${job.job_id}`;
   const [names, setNames] = useState([]);
-  const [files, setFiles] = useState(null);
-  const [shareMsg, setShareMsg] = useState("");
+  const [from, setFrom] = useState(0);           // the first photo of the batch to share
+  const [files, setFiles] = useState(null);      // that batch, fetched: the sheet has to open straight from the tap
+  const [msg, setMsg] = useState("");
+  const [saving, setSaving] = useState(0);
+  const [gallery, setGallery] = useState(IOS && !shareSupported);
+  const [shortcut, setShortcut] = useState("");  // what runs the iPhone shortcut on this export
+
+  const urlOf = (name) => `${base}/file/${encodeURIComponent(name)}`;
+  const one = names.length === 1;
+  const zipUrl = `${base}/photos.zip`;
 
   useEffect(() => {
     let stop = false;
-    (async () => {
-      try {
-        const list = (await (await fetch(base)).json()).files || [];
-        if (stop) return;
-        setNames(list);
-        if (!shareSupported || list.length > SHARE_MAX) return;
-        const got = [];
-        for (const name of list) {
-          const blob = await (await fetch(`${base}/file/${encodeURIComponent(name)}`)).blob();
-          got.push(new File([blob], name, { type: "image/jpeg" }));
-          if (stop) return;
-        }
-        setFiles(got);
-      } catch {}
-    })();
+    fetch(base).then((r) => r.json()).then((d) => { if (!stop) setNames(d.files || []); }).catch(() => {});
     return () => { stop = true; };
   }, [base]);
 
+  useEffect(() => {
+    if (!IOS || shareSupported || !names.length) return undefined;
+    let stop = false;
+    const renew = () => fetch(`${base}/link`, { method: "POST" }).then((r) => {
+      if (r.status === 404 && !stop) setShortcut("");     // the export itself has gone
+      return r.ok ? r.json() : null;
+    }).then((d) => {
+      if (stop || !d?.path) return;
+      setShortcut(`shortcuts://run-shortcut?name=${encodeURIComponent(SHORTCUT_NAME)}&input=text&text=${
+        encodeURIComponent(window.location.origin + d.path)}`);
+    }).catch(() => {});
+    renew();
+    // A phone stops a page's timers while it is away: renew on coming back too.
+    const timer = setInterval(renew, LINK_RENEW_MS);
+    const back = () => { if (document.visibilityState === "visible") renew(); };
+    document.addEventListener("visibilitychange", back);
+    return () => { stop = true; clearInterval(timer); document.removeEventListener("visibilitychange", back); };
+  }, [base, names]);
+
+  useEffect(() => {
+    if (!shareSupported || !names.length || from >= names.length) return undefined;
+    let stop = false;
+    setFiles(null);
+    (async () => {
+      try {
+        const got = [];
+        for (const name of names.slice(from, from + SHARE_BATCH)) {
+          const res = await fetch(`${base}/file/${encodeURIComponent(name)}`);
+          if (!res.ok) throw new Error("gone");
+          got.push(new File([await res.blob()], name, { type: "image/jpeg" }));
+          if (stop) return;
+        }
+        setFiles(got);
+      } catch {
+        if (!stop) setMsg("The photos could not be fetched. They are kept for an hour; export again if it has passed.");
+      }
+    })();
+    return () => { stop = true; };
+  }, [base, names, from]);
+
   const share = async () => {
-    setShareMsg("");
+    setMsg("");
     try {
       await navigator.share({ files });
+      if (names.length > SHARE_BATCH) setFrom(from + SHARE_BATCH);
     } catch (e) {
-      if (e?.name !== "AbortError") setShareMsg("This browser would not share them; download instead.");
+      if (e?.name === "AbortError") return;
+      setMsg("This browser would not share them; save them another way below.");
+      if (IOS) setGallery(true);
     }
   };
 
-  const one = names.length === 1;
-
-  // The download starts by itself when the pictures are ready: nobody should
-  // have to come back and click after a long export. Once per job, so a
-  // re-render or a revisit does not download again; the button stays for a
-  // second copy, and for a browser that blocked the automatic one.
-  const started = useRef(null);
-  useEffect(() => {
-    if (!names.length || started.current === job.job_id) return;
-    started.current = job.job_id;
+  const download = (url) => {
     const a = document.createElement("a");
-    a.href = one ? `${base}/file/${encodeURIComponent(names[0])}` : `${base}/photos.zip`;
+    a.href = url;
     a.download = "";
     a.style.display = "none";
     document.body.appendChild(a);
     a.click();
     a.remove();
+  };
+
+  // One file after another, with a pause: a browser drops downloads that are
+  // asked for all at once.
+  const saveEach = async () => {
+    setMsg("");
+    for (let i = 0; i < names.length; i++) {
+      setSaving(i + 1);
+      download(urlOf(names[i]));
+      await new Promise((done) => setTimeout(done, 700));
+    }
+    setSaving(0);
+    setMsg(one ? "Saved to Downloads." : `Sent ${names.length} photos to Downloads. If only one arrived, allow this site to download several files and tap again.`);
+  };
+
+  // On a computer the download starts by itself when the pictures are ready:
+  // nobody should have to come back and click after a long export. Once per
+  // job, so a re-render or a revisit does not download again. Not on a phone,
+  // where it would be a ZIP nobody asked for.
+  const started = useRef(null);
+  useEffect(() => {
+    if (MOBILE_DEVICE || !names.length || started.current === job.job_id) return;
+    started.current = job.job_id;
+    download(one ? urlOf(names[0]) : zipUrl);
   }, [names, one, base, job.job_id]);
 
+  const main = "px-4 py-2 bg-orange-600 hover:bg-orange-500 disabled:opacity-50 rounded text-sm font-medium";
+  const other = "px-4 py-2 border border-neutral-600 hover:border-neutral-400 disabled:opacity-50 rounded text-sm";
+  const batched = names.length > SHARE_BATCH;
+  const last = Math.min(from + SHARE_BATCH, names.length);
+  const allShared = names.length > 0 && from >= names.length;
+  const shareWord = IOS ? "Save to Photos" : "Share";
+
   return (
-    <div className="border border-neutral-800 rounded-lg p-4 space-y-2">
+    <div className="border border-neutral-800 rounded-lg p-4 space-y-2" data-testid="export-download">
       <div className="flex flex-wrap items-center gap-3">
-        <a href={one ? `${base}/file/${encodeURIComponent(names[0])}` : `${base}/photos.zip`}
-          download
-          className="px-4 py-2 bg-orange-600 hover:bg-orange-500 rounded text-sm font-medium">
-          {one ? "Download photo again" : `Download ${job.files} photos again (ZIP)`}
-        </a>
-        {shareSupported && names.length > 0 && names.length <= SHARE_MAX && (
-          <button onClick={share} disabled={!files}
-            className="px-4 py-2 border border-neutral-600 hover:border-neutral-400 disabled:opacity-50 rounded text-sm">
-            {files ? "Share… (Photos, Google Photos)" : "Preparing to share…"}
+        {ANDROID && names.length > 0 && (
+          <button onClick={saveEach} disabled={saving > 0} className={main} data-testid="export-save-each">
+            {saving > 0 ? `Saving ${saving} of ${names.length}…` : one ? "Save photo" : `Save ${names.length} photos`}
           </button>
+        )}
+        {shortcut && (
+          <a href={shortcut} className={main} data-testid="export-shortcut">
+            {one ? "Save to Photos" : `Save all ${names.length} to Photos`}
+          </a>
+        )}
+        {shareSupported && names.length > 0 && (allShared ? (
+          <button onClick={() => setFrom(0)} className={other}>All shared. Start over</button>
+        ) : (
+          <button onClick={share} disabled={!files} className={IOS ? main : other} data-testid="export-share">
+            {!files ? "Getting the photos ready…"
+              : batched ? `${shareWord}: ${from + 1}–${last} of ${names.length}`
+              : IOS ? (one ? "Save to Photos" : `Save ${names.length} to Photos`) : "Share…"}
+          </button>
+        ))}
+        {names.length > 0 && !(one && MOBILE_DEVICE) && (
+          <a href={one ? urlOf(names[0]) : zipUrl} download className={MOBILE_DEVICE ? other : main} data-testid="export-zip">
+            {one ? "Download photo again"
+              : MOBILE_DEVICE ? "Download as ZIP" : `Download ${job.files} photos again (ZIP)`}
+          </a>
         )}
       </div>
       <p className="text-xs text-neutral-500">
-        {shareSupported
-          ? (names.length > SHARE_MAX
-            ? `Share takes up to ${SHARE_MAX} photos at a time; download the ZIP instead, or export fewer.`
-            : "Share, then Save to Photos to put them in iCloud Photos, or pick Google Photos.")
-          : "To put them in Google Photos or iCloud, upload the downloaded photos at photos.google.com or icloud.com/photos."}
-        {" "}The download starts by itself; if your browser blocked it, use the button. Available for an hour.
+        {IOS
+          ? (shareSupported
+            ? `Tap ${shareWord}, then ${one ? "Save Image" : "Save Images"} in the sheet that opens.`
+            : `${shortcut ? `The button runs the "${SHORTCUT_NAME}" shortcut. Or touch` : "Touch"} and hold a photo below, then choose Save to Photos (Save Image in Chrome).`)
+          : ANDROID
+            ? "Saved photos go to Downloads; find them in Google Photos or Gallery in the Download folder. Your browser may ask once to allow several files."
+            : `${shareSupported ? "Share sends them to Photos and other apps. " : "To put them in Google Photos or iCloud, upload them at photos.google.com or icloud.com/photos. "}The download starts by itself; if your browser blocked it, use the button.`}
+        {" "}Available for an hour.
       </p>
-      {shareMsg && <p className="text-xs text-red-400">{shareMsg}</p>}
+      {msg && <p className="text-xs text-amber-300">{msg}</p>}
+      {shortcut && <ShortcutHelp />}
+      {gallery && names.length > 0 && (
+        <div className="space-y-2" data-testid="export-gallery">
+          <div className={one ? "" : "grid grid-cols-2 gap-2"}>
+            {names.map((name) => (
+              <img key={name} src={urlOf(name)} alt={name} loading="lazy" draggable={false}
+                style={{ WebkitTouchCallout: "default" }}
+                className="w-full min-h-24 rounded bg-neutral-900 object-contain" />
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

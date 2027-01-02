@@ -64,6 +64,10 @@ REQUEST_WINDOW = 600
 # API paths a device that is not paired may call: to learn that it is not, and
 # to ask to be.
 PUBLIC_API = ("/api/auth/status", "/api/auth/pair/request", "/api/auth/pair/claim")
+# Reading one finished export through its private link (export/jobs.py): the
+# unguessable token in the path is the key, since the iPhone shortcut it is for
+# does not have the browser's cookie.
+LINK_API = "/api/export/link/"
 
 router = APIRouter()
 
@@ -327,7 +331,7 @@ def install(app) -> None:
             return await call_next(request)
         if is_local(request):
             return await call_next(request)
-        if path in PUBLIC_API:
+        if path in PUBLIC_API or (path.startswith(LINK_API) and request.method == "GET"):
             return await call_next(request)
         caller = who(request)
         if caller["device"] is None and caller["login"] is None:
