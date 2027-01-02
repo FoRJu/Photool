@@ -393,6 +393,10 @@ from places.routes import router as places_router  # noqa: E402
 
 app.include_router(places_router, prefix="/api")
 
+from api.cleanup import router as cleanup_router  # noqa: E402
+
+app.include_router(cleanup_router, prefix="/api")
+
 # Agents (Claude Code, Claude Desktop, …) drive the library over MCP: one tool
 # per command in the registry. See mcp_server.py.
 mcp = mcp_server.build(app)
