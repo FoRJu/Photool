@@ -182,8 +182,19 @@ each device:
   photos were shot.
 
 When an export on this computer finishes, **Open folder** shows it in Explorer,
-ready to drag into an album at photos.google.com. On a phone, the share sheet
-sends the photos to Google Photos directly.
+ready to drag into an album at photos.google.com. Another computer gets a ZIP.
+
+On a phone or tablet the photos go to its own photo library, one by one:
+
+- **iPhone and iPad:** **Save all to Photos** runs a shortcut named *Save from
+  Photool*, which you make once in the Shortcuts app; the export page lists its
+  steps. It fetches the photos through a private link to that one export, which
+  stops working ten minutes after it was last used. Without the shortcut, touch and hold a photo on
+  the page to save it. At a secure (`https`) address no shortcut is needed: the
+  button opens the share sheet, where you choose *Save Images*.
+- **Android:** **Save photos** downloads each one; Google Photos and Gallery show
+  them in the *Download* folder.
+- **Download as ZIP** is there on both.
 
 ### Adjusting one photo
 

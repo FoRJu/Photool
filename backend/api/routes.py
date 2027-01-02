@@ -3157,6 +3157,48 @@ async def export_download_file(job_id: str, name: str, request: Request):
     return FileResponse(path, media_type="image/jpeg", filename=name)
 
 
+@router.post("/export/download/{job_id}/link")
+async def export_download_link(job_id: str, request: Request):
+    """A private link to the caller's own download, for the iPhone shortcut."""
+    from export.jobs import download_link
+
+    try:
+        token = download_link(job_id, owner_of(request)[0])
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    return {"path": f"/api/export/link/{token}/list.txt"}
+
+
+# No pairing on these two (access.LINK_API): the token is the key.
+
+@router.get("/export/link/{token}/list.txt")
+async def export_link_list(token: str, request: Request):
+    """The address of every photo of the export, one to a line."""
+    from urllib.parse import quote
+
+    from export.jobs import download_names, linked_download
+
+    try:
+        names = download_names(*linked_download(token))
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    scheme = "https" if request.headers.get("x-forwarded-proto") == "https" else request.url.scheme
+    base = f"{scheme}://{request.headers.get('host') or request.url.netloc}/api/export/link/{token}/file/"
+    return Response("\n".join(base + quote(n) for n in names), media_type="text/plain",
+                    headers={"Cache-Control": "no-store"})
+
+
+@router.get("/export/link/{token}/file/{name}")
+async def export_link_file(token: str, name: str):
+    from export.jobs import download_file, linked_download
+
+    try:
+        path = download_file(*linked_download(token), name)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    return FileResponse(path, media_type="image/jpeg", filename=name, headers={"Cache-Control": "no-store"})
+
+
 # ── Export default output + presets + preview ────────────────────────
 
 @router.get("/export/default-output")

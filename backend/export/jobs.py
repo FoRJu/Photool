@@ -9,6 +9,7 @@ by attribute so the two callers can each describe the options in their own terms
 
 import logging
 import re
+import secrets
 import shutil
 import tempfile
 import threading
@@ -157,6 +158,49 @@ def download_file(job_id: str, owner: str, name: str) -> Path:
 
 def download_names(job_id: str, owner: str) -> list[str]:
     return list(_finished_download(job_id, owner)["files"])
+
+
+# Links to one download each, for a helper that cannot show the browser's
+# pairing cookie (the iPhone shortcut that saves an export to Photos): token ->
+# {job, owner, used}. In memory, so none outlives the app. A link is good for
+# LINK_SECONDS after it was last used, so a long export can finish and a
+# forgotten link soon ends, and never for longer than the download itself.
+LINK_SECONDS = 600
+_links: dict[str, dict] = {}
+_links_lock = threading.Lock()
+
+
+def download_link(job_id: str, owner: str) -> str:
+    """The token of ``owner``'s finished download: the one it has, kept alive,
+    or a new one when that has ended."""
+    _finished_download(job_id, owner)
+    now = time.time()
+    with _links_lock:
+        for token, link in list(_links.items()):
+            if now - link["used"] >= LINK_SECONDS:
+                del _links[token]
+            elif link["job"] == job_id:
+                link["used"] = now
+                return token
+        token = secrets.token_urlsafe(24)
+        _links[token] = {"job": job_id, "owner": owner, "used": now}
+        return token
+
+
+def linked_download(token: str) -> tuple[str, str]:
+    """(job id, owner) a link stands for; LookupError once the link or the
+    download has ended, whether or not the files have been cleared away yet."""
+    now = time.time()
+    with _links_lock:
+        link = _links.get(token)
+        if link is None or now - link["used"] >= LINK_SECONDS:
+            _links.pop(token, None)
+            raise LookupError("This link has expired")
+        state = _finished_download(link["job"], link["owner"])
+        if now - state["finished_at"] >= DOWNLOAD_SECONDS:
+            raise LookupError("No such export, or it has expired")
+        link["used"] = now
+        return link["job"], link["owner"]
 
 
 def download_zip(job_id: str, owner: str) -> Path:
