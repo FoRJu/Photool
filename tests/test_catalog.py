@@ -455,6 +455,53 @@ class TestCatalogService:
             photos = service.get_photos_in_folder("2024/06/15")
             assert len(photos) == 6
 
+    def test_a_file_replaced_under_its_name_is_read_again(self, monkeypatch):
+        import thumbnails.extract as extract
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = CatalogDB(str(Path(tmp) / "c.db"))
+            lib = Path(tmp) / "lib"
+            (lib / "2024/trip").mkdir(parents=True)
+            a, b = lib / "2024/trip/A.JPG", lib / "2024/trip/B.JPG"
+            a.write_bytes(b"x" * 10)
+            b.write_bytes(b"x" * 10)
+            service = CatalogService(db, str(lib))
+            read = []
+            shape = {"now": "400x100"}
+
+            def batch(files):
+                read.append([Path(f).name for f in files])
+                return {str(f): {"camera": "Cam", "date": "2024:06:15 10:00:00",
+                                 "dimensions": shape["now"]} for f in files}
+            monkeypatch.setattr(extract, "get_exif_batch", batch)
+            service.index_folder("2024/trip", [".jpg"], exif_extractor=lambda f: {})
+            db.set_rating("2024/trip/A.JPG", 4)
+            assert service.index_folder("2024/trip", [".jpg"], exif_extractor=lambda f: {}).get("cached")
+
+            a.write_bytes(b"x" * 25)
+            shape["now"] = "100x400"
+            service.index_folder("2024/trip", [".jpg"], exif_extractor=lambda f: {})
+            got = db.get_photo("2024/trip/A.JPG")
+            assert read[-1] == ["A.JPG"]                     # only the one that changed
+            assert (got.file_size, got.dimensions, got.rating) == (25, "100x400", 4)
+            assert db.get_photo("2024/trip/B.JPG").dimensions == "400x100"
+            assert service.index_folder("2024/trip", [".jpg"], exif_extractor=lambda f: {}).get("cached")
+
+    def test_one_file_gone_and_one_new_is_not_taken_for_no_change(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = CatalogDB(str(Path(tmp) / "c.db"))
+            lib = Path(tmp) / "lib"
+            (lib / "2024/trip").mkdir(parents=True)
+            (lib / "2024/trip/A.JPG").write_bytes(b"x")
+            service = CatalogService(db, str(lib))
+            service.index_folder("2024/trip", [".jpg"])
+            (lib / "2024/trip/A.JPG").unlink()
+            (lib / "2024/trip/B.JPG").write_bytes(b"x")
+            service.index_folder("2024/trip", [".jpg"])
+            assert db.get_photo("2024/trip/B.JPG") is not None
+            # With nothing new, a missing file does not mean reading it all again.
+            assert service.index_folder("2024/trip", [".jpg"]).get("cached")
+
     def test_a_macs_dot_files_are_not_photographs(self):
         """A Mac leaves "._IMG_0001.JPG" beside each file it touches on a
         non-Mac drive: an image extension, and nothing a photo reader can open."""

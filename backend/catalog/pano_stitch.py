@@ -32,7 +32,8 @@ def stitch_set(catalog, set_id: int, extensions: list[str], progress=None, crop:
                projection: str = "spherical") -> dict:
     """Stitch one pano set on ``projection`` (adjust/pano.py PROJECTIONS),
     file it as the set's cover, and answer what was done: ``{"set",
-    "filepath", "frames", "used", "size", "seconds", "planet"}``."""
+    "filepath", "frames", "used", "size", "seconds", "planet"}``. A frame whose
+    file has gone is left out, and named in ``missing``."""
     from adjust import pano
     from catalog import hdr_merge, sets
     from export.engine import _RAW_EXTENSIONS as RAW_EXTENSIONS
@@ -44,9 +45,12 @@ def stitch_set(catalog, set_id: int, extensions: list[str], progress=None, crop:
     if found["kind"] != "pano":
         raise ValueError("Only a pano set can be stitched")
     frames = sets.bracket_frames(catalog.db, set_id)
-    if len(frames) < 2:
-        raise ValueError("A panorama needs at least two frames")
     root = Path(catalog.library_root)
+    missing = [f["filepath"] for f in frames if not (root / f["filepath"]).exists()]
+    frames = [f for f in frames if f["filepath"] not in missing]
+    if len(frames) < 2:
+        raise ValueError("A panorama needs at least two frames"
+                         + (f"; {len(missing)} of this one's are no longer on the disk" if missing else ""))
     paths = [root / f["filepath"] for f in frames]
     if any(p.suffix.lower() not in RAW_EXTENSIONS for p in paths):
         raise ValueError("Only RAW frames can be stitched for now")
@@ -75,7 +79,7 @@ def stitch_set(catalog, set_id: int, extensions: list[str], progress=None, crop:
     sets.set_geometry(catalog.db, set_id, result["geometry"])
     hdr_merge.adopt(catalog, set_id, rel, found["folder"], middle, extensions)
     return {"set": set_id, "filepath": rel, "frames": len(frames), "used": len(result["used"]),
-            "dropped": [frames[i]["filepath"] for i in result["dropped"]],
+            "dropped": [frames[i]["filepath"] for i in result["dropped"]], "missing": missing,
             "size": [width, height], "seconds": round(time.time() - started, 1),
             "projection": projection, "planet": pano.closes_circle(result["geometry"])}
 

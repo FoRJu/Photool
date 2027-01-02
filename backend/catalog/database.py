@@ -642,6 +642,14 @@ _MIGRATIONS = [
     )""",
     # source: 'camera' (found from the marks, found again on every scan) or
     # 'hand' (made by the person, kept until they break it up).
+    # Photos whose file has gone, and all that was known of them (catalog/missing.py).
+    """CREATE TABLE IF NOT EXISTS missing_photos (
+        filepath TEXT PRIMARY KEY,
+        folder TEXT NOT NULL,
+        noticed_at TEXT NOT NULL DEFAULT '',
+        about TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_missing_photos_folder ON missing_photos(folder)",
     """CREATE TABLE IF NOT EXISTS photo_sets (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         folder TEXT NOT NULL,
@@ -920,6 +928,19 @@ class CatalogDB:
                 ),
             )
             return cursor.lastrowid
+
+    def refresh_replaced(self, photos: list[PhotoRecord]) -> None:
+        """Record what a file replaced under the same name now is: its size,
+        and its dimensions and camera details where the new file has them.
+        Marks and dates stay: they are the person's, or were set right by them."""
+        fields = ("dimensions", "camera", "lens", "focal_length", "aperture", "shutter_speed", "iso")
+        sets = ", ".join(f"{f} = COALESCE(NULLIF(?, ''), {f})" for f in fields)
+        with self._connect() as conn:
+            conn.executemany(
+                f"UPDATE photos SET file_size = ?, {sets}, updated_at = ? WHERE filepath = ?",
+                [(p.file_size, *(getattr(p, f) or "" for f in fields), datetime.now().isoformat(), p.filepath)
+                 for p in photos],
+            )
 
     def bulk_upsert(self, photos: list[PhotoRecord]):
         """Batch upsert for import operations."""
@@ -2943,7 +2964,7 @@ class CatalogDB:
     # Every table that holds a row per photograph, and every one per folder.
     _PER_PHOTO = ("photo_tags", "photo_stats", "photo_faces", "face_scans", "photo_edits",
                   "photo_versions", "photo_gps", "photo_eyes", "photo_exif_reads", "photo_clip", "photo_clock",
-                  "export_basket",
+                  "export_basket", "missing_photos",
                   "photos")
     _PER_FOLDER = ("folder_state", "folder_notes", "demoted_shoots")
 

@@ -516,9 +516,13 @@ function BackButton({ above = 0 }) {
   );
 }
 
-function thumbUrl(folderPath, filename, size = "grid", edit = "") {
-  const version = edit ? `&v=${edit}` : "";
-  return `${API}/thumb/${folderPath}/${encodeURIComponent(filename)}?size=${size}${version}`;
+// The browser keeps a picture by its address for a day, so the address says what
+// can change it: the edit (``v``), and the file itself (``f``, its size), which
+// stitching a panorama again replaces under the same name.
+function thumbUrl(folderPath, filename, size = "grid", photo = null) {
+  const edit = editKey(photo);
+  return `${API}/thumb/${folderPath}/${encodeURIComponent(filename)}?size=${size}`
+    + (edit ? `&v=${edit}` : "") + (photo?.file_size ? `&f=${photo.file_size.toString(36)}` : "");
 }
 
 // ── Where the app is, as an address ─────────────────────────────────
@@ -1607,7 +1611,7 @@ function ImageGrid({ photos, folderPath, onSelect, onRate, basketSet, onToggleBa
             className="aspect-square w-full focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
             <LazyImage
-              src={thumbUrl(photo.folder || folderPath, photo.filename, "grid", editKey(photo))}
+              src={thumbUrl(photo.folder || folderPath, photo.filename, "grid", photo)}
               alt={photo.filename}
               className="w-full h-full"
             />
@@ -1766,7 +1770,7 @@ function VideoPlayer({ photo, folderPath, videoRef, onFocusBack }) {
         key={`${photo.filepath}${compatible ? "?compatible" : ""}`}
         ref={videoRef}
         src={compatible ? `${src}?compatible=1` : src}
-        poster={thumbUrl(photo.folder || folderPath, photo.filename, "preview")}
+        poster={thumbUrl(photo.folder || folderPath, photo.filename, "preview", photo)}
         controls
         preload="metadata"
         onError={onError}
@@ -1812,7 +1816,7 @@ function CompareGrid({ folderPath, frames, currentPath, zoom, onPick }) {
           }`}
         >
           <img
-            src={thumbUrl(frame.folder || folderPath, frame.filename, "preview", editKey(frame))}
+            src={thumbUrl(frame.folder || folderPath, frame.filename, "preview", frame)}
             alt={frame.filename}
             className={`w-full h-full ${zoom ? "object-none" : "object-contain"} ${
               frame.flag === -1 ? "opacity-40" : ""
@@ -2461,7 +2465,7 @@ function CullView({ photos, folderPath, startIndex, onClose, onRate, basketSet, 
           ) : (
             <img
               ref={imgRef}
-              src={thumbUrl(photo.folder || folderPath, photo.filename, "preview", editKey(photo))}
+              src={thumbUrl(photo.folder || folderPath, photo.filename, "preview", photo)}
               alt={photo.filename}
               className={`max-h-full max-w-full object-contain ${photo.flag === -1 ? "opacity-40" : ""}`}
             />
@@ -2512,7 +2516,7 @@ function CullView({ photos, folderPath, startIndex, onClose, onRate, basketSet, 
                 className={`relative shrink-0 rounded overflow-hidden border transition-all
                   ${m.filepath === photo.filepath ? "border-white" : "border-neutral-800 hover:border-neutral-600"}
                   ${memberFlag(m) === -1 ? "opacity-30" : ""}`}>
-                <img src={thumbUrl(m.folder || folderPath, m.filename, "grid", editKey(photoByPath.get(m.filepath)))} alt={m.filename} className="h-14 w-14 object-cover" />
+                <img src={thumbUrl(m.folder || folderPath, m.filename, "grid", photoByPath.get(m.filepath))} alt={m.filename} className="h-14 w-14 object-cover" />
                 {memberFlag(m) !== -1 && m.filepath === (burst.keep || photo.filepath) && (
                   <span className="absolute bottom-0 inset-x-0 text-[9px] leading-tight text-center bg-emerald-900/90 text-emerald-200">
                     sharpest
@@ -2821,7 +2825,7 @@ function PhoneCull({ photos, index, folderPath, photo, onGo, onClose, rate, bask
       ) : (
         <div className="absolute inset-0 flex items-center justify-center" style={style}>
           <img ref={imgRef} draggable={false} alt={photo.filename}
-            src={thumbUrl(photo.folder || folderPath, photo.filename, "preview", editKey(photo))}
+            src={thumbUrl(photo.folder || folderPath, photo.filename, "preview", photo)}
             className={`max-h-full max-w-full object-contain ${rejected ? "opacity-40" : ""}`} />
         </div>
       )}
@@ -2883,7 +2887,7 @@ function PhoneCull({ photos, index, folderPath, photo, onGo, onClose, rate, bask
           <button key={m.filepath} onClick={() => onJump(m.filepath)}
             className={`relative shrink-0 rounded overflow-hidden border ${m.filepath === photo.filepath
               ? "border-white" : "border-transparent"} ${memberFlag(m) === -1 ? "opacity-30" : ""}`}>
-            <img src={thumbUrl(m.folder || folderPath, m.filename, "grid", editKey(photoByPath.get(m.filepath)))}
+            <img src={thumbUrl(m.folder || folderPath, m.filename, "grid", photoByPath.get(m.filepath))}
               alt="" className={`${side ? "h-9 w-9" : "h-11 w-11"} object-cover`} />
             {memberFlag(m) !== -1 && m.filepath === burst.keep && (
               <span className="absolute bottom-0 inset-x-0 text-[8px] text-center bg-emerald-900/90 text-emerald-200">sharpest</span>
@@ -5033,7 +5037,13 @@ function PhotoolApp({ access }) {
         const indexPromise = fetch(`${API}/catalog/index/${folderPath}`, { method: "POST" });
 
         // Step 3: Once indexed, reload with full catalog data (ratings, EXIF)
-        indexPromise.then(async () => {
+        indexPromise.then(async (res) => {
+          const { hidden = 0 } = await res.json().catch(() => ({}));
+          if (hidden) {
+            setBulkMessage(hidden === 1
+              ? "1 photo is no longer on the disk, so it is hidden. Its stars, tags and edits come back if the file does."
+              : `${hidden} photos are no longer on the disk, so they are hidden. Their stars, tags and edits come back if the files do.`);
+          }
           indexedFoldersRef.current.add(folderPath);
           refreshCards();
           await fetchPhotos(folderPath, f, true);
@@ -5579,9 +5589,11 @@ function PhotoolApp({ access }) {
           setMergeJob(null);
           const made = state.done - state.failed;
           const failed = state.failed ? ` · ${state.failed} could not be ${stitch ? "stitched" : "merged"}: ${state.errors?.[0]?.error || ""}` : "";
+          const gone = stitch ? (state.merged || []).flatMap((m) => m.missing || []).map((f) => f.split("/").pop()) : [];
           const left = stitch ? (state.merged || []).reduce((n, m) => n + (m.dropped?.length || 0), 0) : 0;
           setMergeMessage(`${made} ${stitch ? "panorama" : "HDR merge"}${made === 1 ? "" : "s"} made${
-            left ? ` · ${left} frame${left === 1 ? "" : "s"} did not fit and ${left === 1 ? "was" : "were"} left out` : ""}${failed}`);
+            left ? ` · ${left} frame${left === 1 ? "" : "s"} did not fit and ${left === 1 ? "was" : "were"} left out` : ""}${
+            gone.length ? ` · left out, no longer on the disk: ${gone.join(", ")}` : ""}${failed}`);
           reloadSets();
           return;
         }
@@ -6565,7 +6577,7 @@ function PhotoolApp({ access }) {
         )}
         {sameMomentOf && (
           <SameMomentDialog first={sameMomentOf[0]} other={sameMomentOf[1]}
-            thumb={(p) => thumbUrl(p.folder || selectedFolder, p.filename, "grid", editKey(p))}
+            thumb={(p) => thumbUrl(p.folder || selectedFolder, p.filename, "grid", p)}
             onClose={() => setSameMomentOf(null)}
             onDone={(done) => {
               setSameMomentOf(null);

@@ -22,7 +22,8 @@ function slideUrl(photo) {
     for (const ch of keys.map((k) => `${k}=${edit[k]}`).join(";")) h = ((h << 5) + h + ch.charCodeAt(0)) | 0;
     v = `&v=e${(h >>> 0).toString(36)}`;
   }
-  return `${API}/thumb/${photo.filepath.slice(0, cut)}/${encodeURIComponent(photo.filepath.slice(cut + 1))}?size=preview${v}`;
+  return `${API}/thumb/${photo.filepath.slice(0, cut)}/${encodeURIComponent(photo.filepath.slice(cut + 1))}?size=preview${v}`
+    + (photo.file_size ? `&f=${photo.file_size.toString(36)}` : "");
 }
 
 function caption(photo) {

@@ -196,6 +196,15 @@ On a phone or tablet the photos go to its own photo library, one by one:
   them in the *Download* folder.
 - **Download as ZIP** is there on both.
 
+### Photos that are no longer on the disk
+
+When you open a folder, photos whose files have been deleted or moved away
+outside Photool are hidden, everywhere. Their stars, tags, edits and faces are
+kept, and come back if a file of the same name is in that folder again. If the
+whole folder is missing or empty, or the drive is not connected, nothing is
+hidden. A file replaced under the same name gets a new thumbnail and keeps its
+marks. A panorama is stitched without the frames that are gone, and says which.
+
 ### Adjusting one photo
 
 Sometimes one frame needs a hand — a sky
