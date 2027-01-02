@@ -148,6 +148,62 @@ class TestStitch:
         assert w * h <= 200_000 * 1.05 and out["shrink"] < 1.0
 
 
+class TestUpAndDown:
+    """A sweep that tilts up rather than turning sideways."""
+
+    def test_it_becomes_a_tall_picture_the_right_way_up(self):
+        import cv2
+
+        pitches = [0.0, 20.0, 40.0, 60.0]
+        paths, full, small = _sweep([0.0] * 4, pitches)
+        out = _stitch(paths, full, small)
+        h, w = out["rgb"].shape[:2]
+        assert out["used"] == [0, 1, 2, 3] and out["geometry"]["turned"]
+        assert h > 1.8 * w and w > 0.75 * 480
+        # Frame 0 and frame 3 are found at opposite ends, upright and not mirrored.
+        where = []
+        shown = np.clip(out["rgb"], 0, 1).astype(np.float32)
+        for name in (paths[0], paths[-1]):
+            patch = np.clip(full(name), 0, 1)[140:220, 200:280]
+            score = cv2.matchTemplate(shown, patch, cv2.TM_CCOEFF_NORMED)
+            _, best, _, at = cv2.minMaxLoc(score)
+            assert best > 0.8
+            where.append(at[1])
+        tops = _shoot_pitch_sign()
+        assert (where[1] - where[0]) * tops > h * 0.4
+
+    def test_straight_up_and_over(self):
+        # Past straight up, where an upright sphere has its pole.
+        paths, full, small = _sweep([0.0] * 6, [-20.0, -40.0, -60.0, -80.0, -100.0, -115.0])
+        out = _stitch(paths, full, small)
+        h, w = out["rgb"].shape[:2]
+        assert len(out["used"]) == 6 and h > 2 * w and w > 0.75 * 480
+        assert not pano.closes_circle(out["geometry"])
+
+    def test_flat_too(self):
+        paths, full, small = _sweep([0.0] * 3, [-20.0, 0.0, 20.0])
+        out = _stitch(paths, full, small, projection="flat")
+        h, w = out["rgb"].shape[:2]
+        assert h > 1.2 * w
+
+    def test_too_tall_a_sweep_is_not_laid_flat(self):
+        paths, full, small = _sweep([0.0] * 5, [-50.0, -25.0, 0.0, 25.0, 50.0])
+        with pytest.raises(ValueError, match="too wide to lay flat"):
+            _stitch(paths, full, small, projection="flat")
+
+    def test_a_sweep_sideways_or_in_rows_is_not_turned(self):
+        for yaws, pitches in (([-30, 0, 30], None), ([-25, 0, 25, 25, 0, -25], [-12] * 3 + [12] * 3)):
+            paths, full, small = _sweep(yaws, pitches)
+            assert "turned" not in _stitch(paths, full, small)["geometry"]
+
+
+def _shoot_pitch_sign():
+    """+1 when a larger pitch in _shoot looks further down the world, -1 when up."""
+    world = np.zeros((180, 360, 3), np.float32)
+    world[90:] = 1.0                                         # below the horizon
+    return 1 if _shoot(world, 0, 20).mean() > _shoot(world, 0, -20).mean() else -1
+
+
 class TestCrop:
     def test_the_largest_rectangle(self):
         mask = np.zeros((6, 8), bool)
