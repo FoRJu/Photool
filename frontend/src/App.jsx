@@ -12,6 +12,7 @@ import PersonSortOut from "./PersonSortOut.jsx";
 import Slideshow from "./Slideshow.jsx";
 import CollageMaker from "./CollageMaker.jsx";
 import VersionsSheet from "./Versions.jsx";
+import CleanUp from "./CleanUp.jsx";
 import { recall, remember, forgetAll } from "./remembered.js";
 import BatchMatch, { LastMatch } from "./BatchMatch.jsx";
 import { useAsReference, useMatchReference } from "./editClipboard.js";
@@ -527,7 +528,10 @@ function thumbUrl(folderPath, filename, size = "grid", photo = null) {
 
 // ── Where the app is, as an address ─────────────────────────────────
 
-const TABS = ["import", "library", "explore", "people", "activity", "export", "devices"];
+const TABS = ["import", "library", "explore", "people", "activity", "export", "cleanup", "devices"];
+// Only on the library computer, which the server holds to as well.
+const LOCAL_TABS = ["cleanup", "devices"];
+const tabName = (t) => (t === "cleanup" ? "Clean up" : t);
 
 function routeHash(r) {
   const folder = r.folder ? "/" + r.folder.split("/").map(encodeURIComponent).join("/") : "";
@@ -4567,7 +4571,7 @@ function PhotoolApp({ access }) {
   // Another device has no SD card to import from: it opens on the album.
   const [tab, setTab] = useState(() => {
     const asked = parseRoute(window.location.hash);
-    if (asked && (asked.tab !== "devices" || access.local)) return asked.tab;
+    if (asked && (!LOCAL_TABS.includes(asked.tab) || access.local)) return asked.tab;
     return access.local ? "import" : "library";
   });
   const [thumbSize, setThumbSize] = useStoredState("photool.thumbSize", "M");
@@ -6185,11 +6189,11 @@ function PhotoolApp({ access }) {
         style={phone ? { paddingTop: "max(0.5rem, env(safe-area-inset-top))" } : undefined}>
         <h1 className="text-lg font-semibold tracking-tight whitespace-nowrap">Photool</h1>
         <nav className={phone ? "hidden" : "flex flex-wrap gap-1"}>
-          {["import", "library", "explore", "people", "activity", "export", ...(access.local ? ["devices"] : [])].map((t) => (
+          {["import", "library", "explore", "people", "activity", "export", ...(access.local ? LOCAL_TABS : [])].map((t) => (
             <button key={t} onClick={() => { setTab(t); if (t === "library") loadFolders(); if (t === "export") loadBasket(); }}
               className={`px-3 py-1.5 rounded text-sm capitalize transition-colors ${
                 tab === t ? "bg-neutral-800 text-white" : "text-neutral-500 hover:text-neutral-300"
-              }`}>{t === "export" ? `Export${basketCount > 0 ? ` (${basketCount})` : ""}` : t}</button>
+              }`}>{t === "export" ? `Export${basketCount > 0 ? ` (${basketCount})` : ""}` : tabName(t)}</button>
           ))}
         </nav>
         <BackgroundBadge onOpen={() => setTab("activity")} />
@@ -6227,14 +6231,14 @@ function PhotoolApp({ access }) {
           ))}
           <button onClick={() => setMoreOpen((o) => !o)} data-testid="tab-more"
             className={`flex-1 h-14 flex flex-col items-center justify-center text-[11px] ${
-              ["import", "activity", "devices"].includes(tab) || moreOpen ? "text-white" : "text-neutral-500"}`}>
+              ["import", "activity", ...LOCAL_TABS].includes(tab) || moreOpen ? "text-white" : "text-neutral-500"}`}>
             <span className="text-lg leading-none">⋯</span>More
           </button>
           {moreOpen && (
             <div className="absolute bottom-full right-2 mb-2 w-44 rounded-lg border border-neutral-800 bg-neutral-900 py-1 shadow-xl">
-              {["import", "activity", ...(access.local ? ["devices"] : [])].map((t) => (
+              {["import", "activity", ...(access.local ? LOCAL_TABS : [])].map((t) => (
                 <button key={t} onClick={() => { setMoreOpen(false); setTab(t); }}
-                  className={`block w-full text-left px-4 py-3 text-sm capitalize ${tab === t ? "text-white" : "text-neutral-300"}`}>{t}</button>
+                  className={`block w-full text-left px-4 py-3 text-sm capitalize ${tab === t ? "text-white" : "text-neutral-300"}`}>{tabName(t)}</button>
               ))}
               <button onClick={() => { setMoreOpen(false); chooseLayout("desktop"); }} data-testid="layout-desktop"
                 className="block w-full text-left px-4 py-3 text-sm text-neutral-400 border-t border-neutral-800">
@@ -6604,6 +6608,7 @@ function PhotoolApp({ access }) {
             onSearch={(q) => { setTab("library"); setSearchText(q); runSearch(q); }} />
         )}
 
+        {tab === "cleanup" && access.local && <CleanUp onChanged={loadFolders} />}
         {tab === "devices" && access.local && <DevicesPanel lanAccess={access.lan_access} />}
 
         {tab === "activity" && (

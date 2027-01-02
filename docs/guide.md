@@ -205,6 +205,23 @@ whole folder is missing or empty, or the drive is not connected, nothing is
 hidden. A file replaced under the same name gets a new thumbnail and keeps its
 marks. A panorama is stitched without the frames that are gone, and says which.
 
+### Clearing out rejected photos
+
+**Clean up** lists every photo you have rejected, from every folder. It is only on
+the computer that holds the library: the server refuses paired devices, and
+agents have no tool for it.
+
+1. **Move to Removed** takes the ticked photos out of the library, to a hidden
+   `.removed` folder on the same drive. A RAW and its JPEG are one photo and go
+   together, with their sidecars. No space is freed yet.
+2. **Restore** puts them back where they were, with their stars, tags and edits.
+3. **Empty** erases what is in Removed for good, after asking again with the count
+   and the size. Nothing is ever emptied by itself.
+
+A photo with stars, an edit, a place in a set or in anyone's export basket, or whose
+other file is picked, is listed but not ticked. Another file of the same name, such
+as a PSD, is never taken along.
+
 ### Adjusting one photo
 
 Sometimes one frame needs a hand — a sky
